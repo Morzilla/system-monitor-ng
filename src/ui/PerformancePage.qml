@@ -19,7 +19,28 @@ Item {
     readonly property var part: machine.current
     readonly property bool byCore: part.id === "cpu" && machine.byCore
 
+    // (told apart also by who does not see colours well: the second line has dashes, the saving cores an E)
+    readonly property color secondThread: look.dark ? "#e08bc4" : "#a8437f"
+    readonly property color savingCore: look.dark ? "#43b195" : "#23806a"
+
     signal allProcesses
+
+    // what a line of the cores' graphs is
+    component Mark: RowLayout {
+        id: mark
+        property color color
+        property bool dashed
+        property alias text: markText.text
+        spacing: 6
+        Row {
+            spacing: 3
+            Repeater {
+                model: mark.dashed ? 2 : 1
+                Rectangle { width: mark.dashed ? 6 : 15; height: 2; radius: 1; color: mark.color }
+            }
+        }
+        QQC2.Label { id: markText; color: page.look.hint; font: Kirigami.Theme.smallFont }
+    }
 
     // one of those who use the most: in a narrow card its bar goes under the name, which needs the room
     component User: GridLayout {
@@ -199,7 +220,7 @@ Item {
                         }
                         QQC2.Label { Layout.alignment: Qt.AlignBaseline; text: page.part.now ?? ""; font.pointSize: Kirigami.Theme.defaultFont.pointSize * 2.4; font.weight: Font.DemiBold }
                     }
-                    // a graph for each of the processor's threads
+                    // a graph for each of the processor's cores, with a line for each thing it can do at a time
                     QQC2.ScrollView {
                         id: coreView
                         visible: page.byCore
@@ -213,11 +234,11 @@ Item {
                             function leastHeight(rows) {
                                 return rows * 48 + (rows - 1) * rowSpacing;
                             }
-                            // as near as can be to cells twice as wide as high; an even number, for the pairs
+                            // as near as can be to cells twice as wide as high
                             readonly property int across: {
                                 let best = 2;
                                 let least = Infinity;
-                                for (let n = 2; n <= Math.max(2, Math.floor(coreView.availableWidth / 84)); n += 2) {
+                                for (let n = 2; n <= Math.max(2, Math.floor(coreView.availableWidth / 84)); ++n) {
                                     const high = coreView.availableHeight / Math.ceil(count / n);
                                     const off = Math.abs(Math.log(coreView.availableWidth / n / Math.max(1, high) / 2)) + (count % n ? 0.4 : 0) + (coreView.availableHeight < leastHeight(Math.ceil(count / n)) ? 1 : 0); // (rather than having to scroll)
                                     if (off < least) {
@@ -240,25 +261,33 @@ Item {
                                     id: coreCell
                                     required property int index
                                     readonly property var data_: page.machine.cores[index] ?? {}
+                                    readonly property var threads: data_.threads ?? []
                                     Layout.fillWidth: true
                                     Layout.fillHeight: true
                                     radius: 9
                                     color: "transparent"
                                     border.color: page.look.line
                                     Accessible.role: Accessible.Graphic
-                                    Accessible.name: (data_.name ?? "") + " " + (data_.now ?? "")
-                                    MinuteGraph {
-                                        anchors { fill: parent; margins: 1; topMargin: coreName.height + 6 }
-                                        lines: 0
-                                        thickness: 1.7
-                                        values: coreCell.data_.values ?? []
-                                        color: page.part.color ?? "gray"
+                                    Accessible.name: (data_.name ?? "") + " " + threads.map(thread => thread.now).join(", ")
+                                    Repeater {
+                                        // (the second one last, over the first)
+                                        model: coreCell.threads.length
+                                        MinuteGraph {
+                                            required property int index
+                                            anchors { fill: parent; margins: 1; topMargin: coreName.height + 6 }
+                                            lines: 0
+                                            thickness: 1.7
+                                            values: coreCell.threads[index]?.values ?? []
+                                            color: index > 0 ? page.secondThread : coreCell.data_.saving ? page.savingCore : page.part.color ?? "gray"
+                                            filled: index === 0
+                                            dashed: index > 0
+                                        }
                                     }
-                                    QQC2.Label { id: coreName; x: 9; y: 4; text: (coreCell.data_.name ?? "").replace("Core ", coreCell.width < 104 ? "" : "Core "); color: page.look.hint; font: Kirigami.Theme.smallFont }
+                                    QQC2.Label { id: coreName; x: 9; y: 4; text: (coreCell.data_.name ?? "").replace("Core ", coreCell.width < 150 ? "" : "Core "); color: page.look.hint; font: Kirigami.Theme.smallFont }
                                     QQC2.Label {
                                         anchors { right: parent.right; rightMargin: 9; top: parent.top; topMargin: 4 }
-                                        text: coreCell.data_.now ?? ""
-                                        color: (coreCell.data_.value ?? 0) >= 90 ? page.look.hot : page.look.text
+                                        text: coreCell.threads.map(thread => thread.now).join(" · ")
+                                        color: coreCell.threads.some(thread => thread.value >= 90) ? page.look.hot : page.look.text
                                         font { family: Kirigami.Theme.smallFont.family; pointSize: Kirigami.Theme.smallFont.pointSize; weight: Font.DemiBold; features: ({ "tnum": 1 }) }
                                     }
                                 }
@@ -281,7 +310,31 @@ Item {
                     }
                     RowLayout {
                         Layout.fillWidth: true
-                        QQC2.Label { Layout.fillWidth: true; text: page.look.t("60 seconds ago", "60 secondi fa"); color: page.look.hint; font: Kirigami.Theme.smallFont }
+                        spacing: 14
+                        QQC2.Label { text: page.look.t("60 seconds ago", "60 secondi fa"); color: page.look.hint; font: Kirigami.Theme.smallFont }
+                        Item { Layout.fillWidth: true }
+                        Mark {
+                            visible: page.byCore && page.machine.twoKinds
+                            color: page.part.color ?? "gray"
+                            text: page.look.t("P: fast", "P: veloci")
+                        }
+                        Mark {
+                            visible: page.byCore && page.machine.twoKinds
+                            color: page.savingCore
+                            text: page.look.t("E: saving", "E: a risparmio")
+                        }
+                        Mark {
+                            visible: page.byCore && !page.machine.twoKinds && page.machine.twoThreads !== ""
+                            color: page.part.color ?? "gray"
+                            text: page.look.t("1st thread", "1° thread")
+                        }
+                        Mark {
+                            visible: page.byCore && page.machine.twoThreads !== ""
+                            color: page.secondThread
+                            dashed: true
+                            text: page.look.t("2nd thread (%1)", "2° thread (%1)").arg(page.machine.twoThreads)
+                        }
+                        Item { Layout.fillWidth: true }
                         QQC2.Label { text: page.look.t("now", "adesso"); color: page.look.hint; font: Kirigami.Theme.smallFont }
                     }
                 }

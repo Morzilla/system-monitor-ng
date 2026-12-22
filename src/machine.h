@@ -50,10 +50,14 @@ class Machine : public QObject
     Q_PROPERTY(bool detailed READ detailed WRITE setDetailed NOTIFY updated)
     /** the service with the sensors does not answer */
     Q_PROPERTY(bool silent READ silent NOTIFY updated)
-    /** the processor's graph, one for each of its threads instead of one for all */
+    /** the processor's graph, one for each of its cores instead of one for all */
     Q_PROPERTY(bool byCore READ byCore WRITE setByCore NOTIFY updated)
-    /** {name, now, value, values} of each thread, the ones of a core together */
+    /** each core: {name, saving, threads: [{now, value, values}]}; the big ones first, where there are two kinds */
     Q_PROPERTY(QVariantList cores READ cores NOTIFY updated)
+    /** what the makers call a core doing two things at a time: "Hyper-Threading", "SMT", or empty if it does not */
+    Q_PROPERTY(QString twoThreads READ twoThreads CONSTANT)
+    /** there are big cores and saving ones */
+    Q_PROPERTY(bool twoKinds READ twoKinds CONSTANT)
     Q_PROPERTY(QString summary READ summary NOTIFY updated)
 
 public:
@@ -73,6 +77,8 @@ public:
     bool byCore() const;
     void setByCore(bool byCore);
     QVariantList cores() const;
+    QString twoThreads() const;
+    bool twoKinds() const;
     QString summary() const;
 
     /** nobody is looking: the sensors are let go */
@@ -107,11 +113,16 @@ private:
 
     struct Thread {
         QString sensor{};
-        QString name{};
         QString now{};
         double value = 0;
         bool ready = false;
         History history{};
+    };
+
+    struct CoreUse {
+        QString name{};
+        bool saving = false;
+        QList<int> threads{}; // in m_cpuThreads
     };
 
     void look();
@@ -130,6 +141,8 @@ private:
     std::unique_ptr<KSysGuard::SensorQuery> m_query;
     QList<Card> m_cards;
     QList<Thread> m_cpuThreads;
+    QList<CoreUse> m_coreUse;
+    bool m_intel = false;
     bool m_byCore = false;
     QStringList m_diskReads, m_diskWrites, m_downloads, m_uploads, m_received, m_sent;
     QString m_wifi; // the wireless device's sensors, if there is one

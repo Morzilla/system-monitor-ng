@@ -36,12 +36,15 @@ struct ProcessStat {
 struct Core {
     QList<int> cpus;
     bool saving = false; // one of the small ones, of a processor that has two kinds
+    QString name{}; // "1", or "P1" and "E1" where there are two kinds, as Intel calls them
 };
 
 namespace Proc
 {
 /** the cores that are on, in order; always the same ones after the first time */
 QList<Core> cores();
+/** for the tests: another computer's /sys/devices */
+void setDevicesFolder(const QString &folder);
 /** also the ones that are switched off now */
 QList<int> possibleCpus();
 /** every process there is */

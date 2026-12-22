@@ -12,6 +12,8 @@
 #include <QDBusMessage>
 #include <QDBusVirtualObject>
 #include <QDir>
+#include <QFileInfo>
+#include <QScopeGuard>
 #include <QFile>
 #include <QProcess>
 #include <QTemporaryDir>
@@ -325,6 +327,43 @@ private Q_SLOTS:
         QVERIFY(second->running());
     }
 
+    void twoKindsOfCores()
+    {
+        // an i5-13500H's way: four fast cores with two threads, four saving ones with one
+        QTemporaryDir folder;
+        const auto write = [&folder](const QString &name, const QByteArray &text) {
+            const QString path = folder.filePath(name);
+            QVERIFY(QDir().mkpath(QFileInfo(path).path()));
+            QFile file(path);
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.write(text + '\n');
+        };
+        write(u"system/cpu/online"_s, "0-11");
+        for (int cpu = 0; cpu < 12; ++cpu) {
+            const int first = cpu / 2 * 2;
+            write(u"system/cpu/cpu%1/topology/thread_siblings_list"_s.arg(cpu), cpu < 8 ? QByteArray::number(first) + '-' + QByteArray::number(first + 1) : QByteArray::number(cpu));
+        }
+        const auto names = [] {
+            QStringList list;
+            const auto cores = Proc::cores();
+            for (const Core &core : cores) {
+                list.append(core.name + u':' + QString::number(core.cpus.size()));
+            }
+            return list.join(u' ');
+        };
+        const auto back = qScopeGuard([] {
+            Proc::setDevicesFolder(u"/sys/devices"_s);
+        });
+        Proc::setDevicesFolder(folder.path());
+        QCOMPARE(names(), u"1:2 2:2 3:2 4:2 5:1 6:1 7:1 8:1"_s);
+        Proc::setDevicesFolder(u"/nowhere"_s);
+        QVERIFY(Proc::cores().isEmpty());
+        write(u"cpu_core/cpus"_s, "0-7");
+        write(u"cpu_atom/cpus"_s, "8-11");
+        Proc::setDevicesFolder(folder.path());
+        QCOMPARE(names(), u"P1:2 P2:2 P3:2 P4:2 E1:1 E2:1 E3:1 E4:1"_s);
+        QVERIFY(Proc::cores().constLast().saving);
+    }
     void coresOfAProcess()
     {
         const auto cores = Proc::cores();

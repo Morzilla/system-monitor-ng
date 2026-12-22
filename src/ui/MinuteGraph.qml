@@ -17,6 +17,8 @@ Item {
     property color line: "#30808080"
     property int lines: 3
     property real thickness: 1.8
+    property bool filled: true
+    property bool dashed
     readonly property int length: 28 // (values in a minute, History::Length)
 
     readonly property var points: {
@@ -48,7 +50,7 @@ Item {
         ShapePath {
             strokeColor: "transparent"
             strokeWidth: -1
-            fillColor: Qt.alpha(graph.color, 0.18)
+            fillColor: graph.filled ? Qt.alpha(graph.color, 0.18) : "transparent"
             PathPolyline {
                 path: graph.points.length > 1 ? [Qt.point(graph.points[0].x, graph.height)].concat(graph.points, [Qt.point(graph.width, graph.height), Qt.point(graph.points[0].x, graph.height)]) : []
             }
@@ -57,6 +59,8 @@ Item {
             strokeColor: graph.color
             strokeWidth: graph.thickness
             fillColor: "transparent"
+            strokeStyle: graph.dashed ? ShapePath.DashLine : ShapePath.SolidLine
+            dashPattern: [3, 2]
             joinStyle: ShapePath.RoundJoin
             PathPolyline { path: graph.points }
         }

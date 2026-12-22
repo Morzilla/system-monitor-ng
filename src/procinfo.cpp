@@ -8,6 +8,8 @@
 #include <QFile>
 #include <QMap>
 
+#include <algorithm>
+
 #include <unistd.h>
 
 using namespace Qt::StringLiterals;
@@ -189,17 +191,35 @@ QList<int> numbers(const QByteArray &text)
 }
 }
 
+namespace
+{
+QString &devices()
+{
+    static QString folder = QStringLiteral("/sys/devices");
+    return folder;
+}
+}
+
+void Proc::setDevicesFolder(const QString &folder)
+{
+    devices() = folder;
+}
+
 QList<Core> Proc::cores()
 {
     // (some computers switch cores off and on while they work)
     static QByteArray before;
     static QList<Core> all;
-    const QString folder = QStringLiteral("/sys/devices/system/cpu/");
+    const QString folder = devices() + QStringLiteral("/system/cpu/");
     const QByteArray now = line(folder + QStringLiteral("online"));
-    if (now == before) {
+    const QByteArray state = folder.toUtf8() + now;
+    if (state == before) {
         return all;
     }
-    const QList<int> saving = numbers(line(QStringLiteral("/sys/devices/cpu_atom/cpus")));
+    // Intel's processors with two kinds of cores, since the 12th generation: each kind counts its events by itself.
+    // (The ones that save most of all, on the side, are of a third kind on some.)
+    QList<int> saving = numbers(line(devices() + QStringLiteral("/cpu_atom/cpus")));
+    saving += numbers(line(devices() + QStringLiteral("/cpu_lowpower/cpus")));
     QMap<int, Core> byFirst; // (by its first thread, that is also the order people see everywhere)
     const auto online = numbers(now);
     for (const int cpu : online) {
@@ -208,8 +228,18 @@ QList<Core> Proc::cores()
         core.cpus.append(cpu);
         core.saving = saving.contains(cpu);
     }
-    before = now;
+    before = state;
     all = byFirst.values();
+    std::stable_partition(all.begin(), all.end(), [](const Core &core) {
+        return !core.saving;
+    });
+    const auto fast = std::count_if(all.cbegin(), all.cend(), [](const Core &core) {
+        return !core.saving;
+    });
+    const bool kinds = fast > 0 && fast < all.size();
+    for (int i = 0; i < all.size(); ++i) {
+        all[i].name = kinds ? (i < fast ? QStringLiteral("P%1").arg(i + 1) : QStringLiteral("E%1").arg(i + 1 - fast)) : QString::number(i + 1);
+    }
     return all;
 }
 

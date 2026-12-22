@@ -7,6 +7,7 @@
 //   rclick:TEXT (the first of that name, in the list)  click:TEXT  dclick:TEXT  hover:TEXT  away  key:NAME  type:TEXT  wait:MS  shot:NAME  texts  rows[:MOST]  sh:COMMAND  load:MS (own CPU)  minimize  restore
 #include "admin.h"
 #include "monitor.h"
+#include "procinfo.h"
 
 #include <KLocalizedQmlContext>
 
@@ -84,6 +85,10 @@ int main(int argc, char **argv)
     const QStringList arguments = app.arguments();
     if (arguments.size() < 3) {
         return 1;
+    }
+    // (DEVICES: another computer's /sys/devices, for its cores)
+    if (const QString devices = qEnvironmentVariable("DEVICES"); !devices.isEmpty()) {
+        Proc::setDevicesFolder(devices);
     }
     // (no question for the password here: HELPER is a command that starts the helper as this user)
     if (const QString helper = qEnvironmentVariable("HELPER"); !helper.isEmpty()) {

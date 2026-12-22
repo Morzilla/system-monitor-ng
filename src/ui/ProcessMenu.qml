@@ -23,31 +23,30 @@ QQC2.Menu {
     dim: false
     // what it was about is over
     onAppChanged: if (visible && !(app.present ?? false)) close()
-    // The keys stop also on the entries that are not shown: only the others are put in.
-    property var entries: []
-    Component.onCompleted: {
-        const all = [];
-        for (let i = 0; i < count; ++i) {
-            all.push(itemAt(i));
+    // An entry that is not shown stays in the menu with no height. (Taking entries out and putting them back as the menu
+    // opens leaves the highlighted one unpainted.) Qt's own keys would stop on it, and on the line: these step over.
+    function go(from, step) {
+        let next = 0;
+        while (next < count && itemAt(next) !== from) {
+            ++next;
         }
-        entries = all;
-    }
-    onAboutToShow: {
-        while (count > 0) {
-            takeItem(0);
-        }
-        for (const entry of entries) {
-            if (entry.shown ?? true) {
-                addItem(entry);
+        for (next += step; next >= 0 && next < count; next += step) {
+            const item = itemAt(next);
+            if (item.enabled && item.visible && item.text !== undefined) {
+                item.forceActiveFocus(step > 0 ? Qt.TabFocusReason : Qt.BacktabFocusReason);
+                return;
             }
         }
     }
 
     component Entry: QQC2.MenuItem {
+        id: entry
         property bool shown: true
         enabled: shown
         visible: shown
         height: shown ? implicitHeight : 0
+        Keys.onDownPressed: menu.go(entry, 1)
+        Keys.onUpPressed: menu.go(entry, -1)
     }
 
     Entry {

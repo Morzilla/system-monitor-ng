@@ -120,6 +120,8 @@ Machine::Machine(QObject *parent)
                 ++m_threads;
             } else if (key == "model name" && m_cpuModel.isEmpty()) {
                 m_cpuModel = shortCpu(QString::fromUtf8(value));
+            } else if (key == "vendor_id") {
+                m_intel = value == "GenuineIntel";
             } else if (key == "physical id") {
                 package = value;
             } else if (key == "core id") {
@@ -147,17 +149,15 @@ Machine::Machine(QObject *parent)
     want(u"memory/physical/cache"_s, true);
     want(u"memory/swap/used"_s, true);
     want(u"memory/swap/total"_s, true);
-    const auto &all = Proc::cores();
-    for (int core = 0; core < all.size(); ++core) {
-        for (int i = 0; i < all[core].cpus.size(); ++i) {
-            // (a core that does two things at a time has two graphs: 1a, 1b)
-            QString name = u"Core %1"_s.arg(core + 1);
-            if (all[core].cpus.size() > 1) {
-                name += QChar(u'a' + i);
-            }
-            m_cpuThreads.append({.sensor = u"cpu/cpu%1/usage"_s.arg(all[core].cpus[i]), .name = name});
+    const auto all = Proc::cores();
+    for (const Core &core : all) {
+        CoreUse use{.name = u"Core %1"_s.arg(core.name), .saving = core.saving};
+        for (const int cpu : core.cpus) {
+            use.threads.append(int(m_cpuThreads.size()));
+            m_cpuThreads.append({.sensor = u"cpu/cpu%1/usage"_s.arg(cpu)});
             want(m_cpuThreads.constLast().sensor, true);
         }
+        m_coreUse.append(use);
     }
     m_byCore = KSharedConfig::openConfig()->group(u"Performance"_s).readEntry("ByCore", false);
     m_signature = networkSignature();
@@ -468,7 +468,11 @@ QVariantList Machine::facts(const QString &id) const
             list.append(fact("Temperature", "Temperatura", Format::number(*degrees, 0) + u" °C"_s));
         }
         if (m_cores > 0) {
-            list.append(fact("Cores and threads", "Core e thread", t("%1 and %2", "%1 e %2").arg(m_cores).arg(m_threads)));
+            const auto saving = std::count_if(m_coreUse.cbegin(), m_coreUse.cend(), [](const CoreUse &core) {
+                return core.saving;
+            });
+            const QString cores = twoKinds() ? u"%1 P + %2 E"_s.arg(m_coreUse.size() - saving).arg(saving) : QString::number(m_cores);
+            list.append(fact("Cores and threads", "Core e thread", twoKinds() ? t("%1, %2 threads", "%1, %2 thread").arg(cores).arg(m_threads) : t("%1 and %2", "%1 e %2").arg(cores).arg(m_threads)));
         }
         list.append(fact("Processes", "Processi", QString::number(m_processes)));
         if (const auto load = value(u"cpu/loadaverages/loadaverage1"_s)) {
@@ -616,17 +620,32 @@ void Machine::setByCore(bool byCore)
     }
 }
 
+QString Machine::twoThreads() const
+{
+    const bool two = std::any_of(m_coreUse.cbegin(), m_coreUse.cend(), [](const CoreUse &core) {
+        return core.threads.size() > 1;
+    });
+    return !two ? QString() : m_intel ? u"Hyper-Threading"_s : u"SMT"_s;
+}
+
+bool Machine::twoKinds() const
+{
+    return !m_coreUse.isEmpty() && m_coreUse.constFirst().saving != m_coreUse.constLast().saving;
+}
+
 QVariantList Machine::cores() const
 {
     QVariantList list;
     if (!m_byCore) {
         return list;
     }
-    for (const Thread &thread : m_cpuThreads) {
-        list.append(QVariantMap{{u"name"_s, thread.name},
-                                {u"now"_s, thread.ready ? thread.now : u"…"_s},
-                                {u"value"_s, thread.value},
-                                {u"values"_s, QVariant::fromValue(thread.history.values())}});
+    for (const CoreUse &core : m_coreUse) {
+        QVariantList threads;
+        for (const int i : core.threads) {
+            const Thread &thread = m_cpuThreads[i];
+            threads.append(QVariantMap{{u"now"_s, thread.ready ? thread.now : u"…"_s}, {u"value"_s, thread.value}, {u"values"_s, QVariant::fromValue(thread.history.values())}});
+        }
+        list.append(QVariantMap{{u"name"_s, core.name}, {u"saving"_s, core.saving}, {u"threads"_s, threads}});
     }
     return list;
 }

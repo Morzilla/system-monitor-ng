@@ -1773,7 +1773,7 @@ QVariantMap Monitor::coresAsked() const
         const auto used = std::count_if(cores[i].cpus.cbegin(), cores[i].cpus.cend(), [&now](int cpu) {
             return now.contains(cpu);
         });
-        list.append(QVariantMap{{u"name"_s, u"Core %1"_s.arg(i + 1)},
+        list.append(QVariantMap{{u"name"_s, u"Core %1"_s.arg(cores[i].name)},
                                 {u"saving"_s, cores[i].saving},
                                 {u"cpus"_s, QVariant::fromValue(cores[i].cpus)},
                                 {u"state"_s, used == 0 ? 0 : used < cores[i].cpus.size() ? 1 : 2}});

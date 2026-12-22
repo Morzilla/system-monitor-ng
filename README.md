@@ -15,7 +15,8 @@ which it leaves as it is. It reads the figures with KDE's own library, libksysgu
 - **The menu** (right click, the Menu key or Shift+F10) of an app or a process: the same, and which cores it may use,
   its program's folder, its PID.
 - **Performance**: CPU, memory, disk, network and GPU, with the last minute, who uses the most, and the details the
-  computer has sensors for. The processor also core by core.
+  computer has sensors for. The processor also core by core: the two
+  threads of a core one over the other, and performance (P) and efficiency (E) cores told apart where there are both.
 - **Administrator**, at the bottom left: with the password the pieces of the system can be managed too, one at a time and
   always after a question. The window does not run as root: `pkexec` starts a small helper (`src/helper.cpp`) that can
   only end, slow down or limit to some cores the process it is told, and that ends with the window. The kernel's threads
