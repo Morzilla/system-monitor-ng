@@ -33,6 +33,7 @@ Item {
             network: look.dark ? "#6aa8e8" : "#2f6db5"
         })[part.id] ?? secondThread
     readonly property var lines: part.lines ?? []
+    readonly property bool tight: width < 850 // shorter words, or they push the graph out of its card
 
     signal allProcesses
     signal save(url file)
@@ -275,7 +276,7 @@ Item {
                                 id: rateWays
                                 anchors.centerIn: parent
                                 spacing: 2
-                                Segment { look: page.look; text: page.part.id === "network" ? page.look.t("In and out", "Ricezione e invio") : page.look.t("Reads and writes", "Letture e scritture"); on: page.machine.separate; onClicked: page.machine.separate = true }
+                                Segment { look: page.look; text: page.tight ? page.look.t("Two lines", "Due linee") : page.part.id === "network" ? page.look.t("In and out", "Ricezione e invio") : page.look.t("Reads and writes", "Letture e scritture"); on: page.machine.separate; onClicked: page.machine.separate = true }
                                 Segment { look: page.look; text: page.look.t("Total", "Totale"); on: !page.machine.separate; onClicked: page.machine.separate = false }
                             }
                         }
@@ -324,6 +325,7 @@ Item {
                                     readonly property var data_: page.machine.cores[index] ?? {}
                                     readonly property var threads: data_.threads ?? []
                                     readonly property int thread: data_.thread ?? 0 // (0: all of them here)
+                                    readonly property bool roomy: height >= coreName.height * 4.4 // (for the scale)
                                     readonly property string label: {
                                         const name = data_.name ?? "";
                                         const short = name.replace("Core ", "");
@@ -341,7 +343,9 @@ Item {
                                         model: coreCell.threads.length
                                         MinuteGraph {
                                             required property int index
-                                            anchors { fill: parent; margins: 1; topMargin: coreName.height + 6 }
+                                            anchors { fill: parent; margins: 1; topMargin: coreName.height + 6; leftMargin: coreCell.roomy ? coreScale.scaleWidth + 6 : 0 }
+                                            scale: index > 0 || !coreCell.roomy ? [] : coreScale.scale
+                                            scaleColor: page.look.hint
                                             lines: index > 0 ? 0 : 3 // (one grid for the two threads)
                                             columns: index > 0 ? 0 : 4
                                             line: page.look.line
@@ -352,6 +356,7 @@ Item {
                                             dashed: index > 0
                                         }
                                     }
+                                    MinuteGraph { id: coreScale; visible: false; scale: ["100%", "50%", "0%"] } // (for its width, the same for both)
                                     QQC2.Label { id: coreName; x: 9; y: 4; text: coreCell.label; color: page.look.hint; font: Kirigami.Theme.smallFont }
                                     QQC2.Label {
                                         anchors { right: parent.right; rightMargin: 9; top: parent.top; topMargin: 4 }
@@ -368,6 +373,9 @@ Item {
                         visible: !page.byCore
                         Layout.fillWidth: true
                         Layout.fillHeight: true
+                        Layout.leftMargin: scaleWidth
+                        scale: page.part.scale ?? []
+                        scaleColor: page.look.hint
                         lines: 5
                         columns: 4
                         thickness: 2.2
@@ -389,12 +397,12 @@ Item {
                             color: page.secondLine
                             dashed: true
                         }
-                        QQC2.Label { x: 6; y: 4; text: page.part.topText ?? ""; color: page.look.hint; font: Kirigami.Theme.smallFont }
                     }
                     RowLayout {
                         Layout.fillWidth: true
+                        Layout.leftMargin: page.byCore || page.tight ? 0 : whole.scaleWidth
                         spacing: 14
-                        QQC2.Label { text: page.look.t("60 seconds ago", "60 secondi fa"); color: page.look.hint; font: Kirigami.Theme.smallFont }
+                        QQC2.Label { text: page.tight ? page.look.t("60 s ago", "60 s fa") : page.look.t("60 seconds ago", "60 secondi fa"); color: page.look.hint; font: Kirigami.Theme.smallFont }
                         Item { Layout.fillWidth: true }
                         Mark {
                             visible: page.byCore && page.machine.twoKinds

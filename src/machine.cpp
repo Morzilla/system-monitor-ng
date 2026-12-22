@@ -91,9 +91,15 @@ double rateTop(double highest)
     return roundUp(std::max(1.0, highest / Format::MiB)) * Format::MiB;
 }
 
-QString rateText(double top)
+// with the decimals it needs: 50, 37,5, 0,25
+QString rateText(double rate)
 {
-    return Format::number(top / Format::MiB, 0) + u" MB/s"_s;
+    const double figure = rate / Format::MiB;
+    int decimals = 0;
+    while (decimals < 2 && std::abs(figure * std::pow(10, decimals) - std::round(figure * std::pow(10, decimals))) > 0.001) {
+        ++decimals;
+    }
+    return Format::number(figure, decimals) + u" MB/s"_s;
 }
 
 QString shortCpu(QString name)
@@ -150,11 +156,11 @@ Machine::Machine(QObject *parent)
     }
 
     m_cards = {
-        {.id = u"cpu"_s, .name = u"CPU"_s, .title = t("Processor", "Processore"), .model = m_cpuModel, .color = u"#3d7ebf"_s, .topText = u"100%"_s},
+        {.id = u"cpu"_s, .name = u"CPU"_s, .title = t("Processor", "Processore"), .model = m_cpuModel, .color = u"#3d7ebf"_s},
         {.id = u"memory"_s, .name = t("Memory", "Memoria"), .title = t("Memory", "Memoria"), .color = u"#7a5ac2"_s, .parts = {{.name = t("Programs", "Programmi")}, {.name = t("File cache", "Cache dei file")}}},
         {.id = u"disk"_s, .name = t("Disk", "Disco"), .title = t("Disk", "Disco"), .color = u"#2f8f6a"_s, .top = 0, .parts = {{.name = t("Reading", "Lettura")}, {.name = t("Writing", "Scrittura")}}},
         {.id = u"network"_s, .name = t("Network", "Rete"), .title = t("Network", "Rete"), .color = u"#b5602a"_s, .top = 0, .parts = {{.name = t("Receiving", "Ricezione")}, {.name = t("Sending", "Invio")}}},
-        {.id = u"gpu"_s, .name = u"GPU"_s, .title = t("Graphics card", "Scheda grafica"), .color = u"#a8497e"_s, .topText = u"100%"_s},
+        {.id = u"gpu"_s, .name = u"GPU"_s, .title = t("Graphics card", "Scheda grafica"), .color = u"#a8497e"_s},
     };
     m_chosen = u"cpu"_s;
 
@@ -485,7 +491,6 @@ void Machine::updateCards()
     Card *c = show(u"memory"_s, memory ? std::optional(*memory * 100) : std::nullopt, Format::number(memory.value_or(0) * 100, 0) + u'%',
                    t("%1 of %2", "%1 di %2").arg(Format::number(memory.value_or(0) * memoryTotal() / Format::GiB, 1), Format::size(memoryTotal())));
     c->model = Format::size(memoryTotal());
-    c->topText = c->model;
     const auto cache = memoryCache();
     if (memory && cache) { // (both or none: one is drawn over the other)
         const double programs = *memory * memoryTotal();
@@ -517,7 +522,6 @@ void Machine::updateCards()
         Card *rate = card(id);
         const auto &values = rate->history.values();
         rate->top = rateTop(values.isEmpty() ? 0 : *std::max_element(values.cbegin(), values.cend()));
-        rate->topText = rateText(rate->top);
     }
 
     const auto gpu = this->gpu();
@@ -646,7 +650,16 @@ QVariantMap Machine::current() const
                 }
                 top = rates ? rateTop(highest) : top;
             }
+            QStringList scale; // (what the graph's level lines are worth, from the top)
+            for (int quarter = 4; quarter > 0; --quarter) {
+                const double share = quarter / 4.0;
+                scale.append(rates                  ? rateText(top * share)
+                                 : c.id == "memory"_L1 ? Format::size(memoryTotal() * share)
+                                                       : Format::number(100 * share, 0) + u'%');
+            }
+            scale.append(rates || c.id == "memory"_L1 ? u"0"_s : u"0%"_s);
             return {{u"id"_s, c.id},
+                    {u"scale"_s, scale},
                     {u"lines"_s, lines},
                     {u"rates"_s, rates},
                     {u"ready"_s, c.ready},
@@ -656,7 +669,6 @@ QVariantMap Machine::current() const
                     {u"color"_s, c.color},
                     {u"values"_s, QVariant::fromValue(c.history.values())},
                     {u"top"_s, top},
-                    {u"topText"_s, rates ? rateText(top) : c.topText},
                     {u"facts"_s, facts(c.id)}};
         }
     }

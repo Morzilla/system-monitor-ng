@@ -120,7 +120,6 @@ private:
         QString now{};
         QString sub{};
         double top = 100; // the value at the upper edge of the graph
-        QString topText{};
         bool ready = false;
         History history{};
         // what it is made of, where the graph can show it: two lines in one

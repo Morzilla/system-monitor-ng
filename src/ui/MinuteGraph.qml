@@ -6,7 +6,9 @@
 // the right, so that nothing is drawn where nothing was measured.
 
 import QtQuick
+import QtQuick.Controls as QQC2
 import QtQuick.Shapes
+import org.kde.kirigami as Kirigami
 
 Item {
     id: graph
@@ -18,6 +20,10 @@ Item {
     property color line: "#30808080"
     property int lines: 3
     property int columns: 0 // the parts the minute is divided into by upright lines
+    // what the level lines are worth, from the top: written at the left of the graph, where the page leaves scaleWidth free
+    property var scale: []
+    property color scaleColor: "gray"
+    readonly property real scaleWidth: scale.length > 0 ? Math.ceil(Math.max(...scale.map(text => metrics.advanceWidth(text)))) + 7 : 0
     property real thickness: 1.8
     property bool filled: true
     property bool dashed
@@ -37,6 +43,24 @@ Item {
         return list;
     }
 
+    FontMetrics { id: metrics; font: Kirigami.Theme.smallFont }
+    Repeater {
+        model: graph.scale
+        QQC2.Label {
+            required property int index
+            required property string modelData
+            readonly property real step: (graph.height - 1) / (graph.scale.length - 1)
+            // (all of them, every second one or the two ends, by the height there is)
+            readonly property int every: step >= metrics.height ? 1 : step * 2 >= metrics.height ? 2 : graph.scale.length - 1
+            visible: index % every === 0
+            x: -7 - width
+            y: Math.round(Math.max(0, Math.min(graph.height - height, step * index - height / 2)))
+            text: modelData
+            color: graph.scaleColor
+            font: metrics.font
+            Accessible.ignored: true
+        }
+    }
     Repeater {
         model: graph.lines
         Rectangle {
