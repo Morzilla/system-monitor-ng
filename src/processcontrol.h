@@ -14,6 +14,7 @@
 #include <QHash>
 #include <QList>
 #include <QObject>
+#include <QSet>
 
 #include <functional>
 
@@ -72,6 +73,14 @@ public:
      * @p done is called once, perhaps at once
      */
     void setSlow(const QList<ProcessId> &processes, const QList<Unit> &units, bool slow, const std::function<void(const Slowed &)> &done);
+
+    /**
+     * Leaves only these CPUs (the kernel's numbers) to every thread of the processes; what they start later inherits
+     * them. All or nothing if one is a piece of the system. No password is needed to go back.
+     */
+    static Outcome setCpus(const QList<ProcessId> &processes, const QList<int> &cpus);
+    /** the CPUs that at least one of them may use */
+    static QSet<int> cpus(const QList<ProcessId> &processes);
 
     /** slowed from here: programs that run at a low priority by themselves are not */
     bool isSlow(const QList<ProcessId> &processes, const QList<Unit> &units) const;

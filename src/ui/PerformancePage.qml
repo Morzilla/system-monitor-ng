@@ -17,6 +17,7 @@ Item {
     required property Look look
     readonly property Machine machine: monitor.machine
     readonly property var part: machine.current
+    readonly property bool byCore: part.id === "cpu" && machine.byCore
 
     signal allProcesses
 
@@ -182,9 +183,87 @@ Item {
                         spacing: 12
                         Kirigami.Heading { level: 2; text: page.part.title ?? ""; font.weight: Font.DemiBold; Layout.alignment: Qt.AlignBaseline }
                         QQC2.Label { Layout.fillWidth: true; Layout.alignment: Qt.AlignBaseline; text: page.part.model ?? ""; textFormat: Text.PlainText; color: page.look.hint; elide: Text.ElideRight }
+                        Rectangle {
+                            visible: page.part.id === "cpu"
+                            implicitWidth: ways.implicitWidth + 6
+                            implicitHeight: 34
+                            radius: 12
+                            color: page.look.line
+                            Row {
+                                id: ways
+                                anchors.centerIn: parent
+                                spacing: 2
+                                Segment { look: page.look; text: page.look.t("Whole", "Totale"); on: !page.machine.byCore; onClicked: page.machine.byCore = false }
+                                Segment { look: page.look; text: page.look.t("By core", "Per core"); on: page.machine.byCore; onClicked: page.machine.byCore = true }
+                            }
+                        }
                         QQC2.Label { Layout.alignment: Qt.AlignBaseline; text: page.part.now ?? ""; font.pointSize: Kirigami.Theme.defaultFont.pointSize * 2.4; font.weight: Font.DemiBold }
                     }
+                    // a graph for each of the processor's threads
+                    QQC2.ScrollView {
+                        id: coreView
+                        visible: page.byCore
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        contentWidth: availableWidth
+                        background: null
+                        GridLayout {
+                            id: coreGrid
+                            readonly property int count: page.machine.cores.length
+                            // as near as can be to cells twice as wide as high; an even number, for the pairs
+                            readonly property int across: {
+                                let best = 2;
+                                let least = Infinity;
+                                for (let n = 2; n <= Math.max(2, Math.floor(coreView.availableWidth / 84)); n += 2) {
+                                    const high = coreView.availableHeight / Math.ceil(count / n);
+                                    const off = Math.abs(Math.log(coreView.availableWidth / n / Math.max(1, high) / 2)) + (count % n ? 0.4 : 0) + (high < 56 ? 1 : 0); // (rather than having to scroll)
+                                    if (off < least) {
+                                        least = off;
+                                        best = n;
+                                    }
+                                }
+                                return Math.min(best, Math.max(1, count));
+                            }
+                            width: coreView.availableWidth
+                            height: Math.max(coreView.availableHeight, Math.ceil(count / across) * 56)
+                            columns: across
+                            columnSpacing: 10
+                            rowSpacing: 8
+                            uniformCellWidths: true
+                            uniformCellHeights: true
+                            Repeater {
+                                model: coreGrid.count
+                                Rectangle {
+                                    id: coreCell
+                                    required property int index
+                                    readonly property var data_: page.machine.cores[index] ?? {}
+                                    Layout.fillWidth: true
+                                    Layout.fillHeight: true
+                                    radius: 9
+                                    color: "transparent"
+                                    border.color: page.look.line
+                                    Accessible.role: Accessible.Graphic
+                                    Accessible.name: (data_.name ?? "") + " " + (data_.now ?? "")
+                                    MinuteGraph {
+                                        anchors { fill: parent; margins: 1; topMargin: coreName.height + 6 }
+                                        lines: 0
+                                        thickness: 1.7
+                                        values: coreCell.data_.values ?? []
+                                        color: page.part.color ?? "gray"
+                                    }
+                                    QQC2.Label { id: coreName; x: 9; y: 4; text: (coreCell.data_.name ?? "").replace("Core ", coreCell.width < 104 ? "" : "Core "); color: page.look.hint; font: Kirigami.Theme.smallFont }
+                                    QQC2.Label {
+                                        anchors { right: parent.right; rightMargin: 9; top: parent.top; topMargin: 4 }
+                                        text: coreCell.data_.now ?? ""
+                                        color: (coreCell.data_.value ?? 0) >= 90 ? page.look.hot : page.look.text
+                                        font { family: Kirigami.Theme.smallFont.family; pointSize: Kirigami.Theme.smallFont.pointSize; weight: Font.DemiBold; features: ({ "tnum": 1 }) }
+                                    }
+                                }
+                            }
+                        }
+                    }
                     MinuteGraph {
+                        visible: !page.byCore
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         lines: 5

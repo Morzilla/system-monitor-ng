@@ -132,6 +132,11 @@ QString keyOf(const Unit &unit, const QString &firstExe, const std::function<QSt
 }
 }
 
+bool Grouping::isInterpreter(const QString &file)
+{
+    return ::isInterpreter(file);
+}
+
 Unit Grouping::parseUnit(const QString &cgroup)
 {
     Unit unit;

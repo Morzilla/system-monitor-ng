@@ -38,6 +38,9 @@ namespace Grouping
 {
 Unit parseUnit(const QString &cgroup);
 
+/** a program that runs other programs, by its file's name: it says nothing about the app */
+bool isInterpreter(const QString &file);
+
 /**
  * A piece of the system: Linux itself, other users' processes, the session and what holds it up. No signal is ever
  * sent to one of these.

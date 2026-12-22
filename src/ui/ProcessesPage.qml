@@ -38,6 +38,26 @@ Item {
             monitor.chosen = owner;
         }
     }
+    // the menu of a row: what is chosen becomes that very row, also a process inside an app
+    function openMenu(item, x, y) {
+        if (!item || item.gone || item.owner === "") {
+            return;
+        }
+        list.currentIndex = item.index;
+        list.forceActiveFocus(Qt.MouseFocusReason);
+        monitor.chosen = item.indented ? item.key : item.owner;
+        menu.expandable = item.expandable;
+        menu.expanded = item.expanded;
+        menu.key = item.key;
+        menu.popup(item, x, y);
+    }
+    ProcessMenu {
+        id: menu
+        monitor: page.monitor
+        look: page.look
+        onClosed: list.forceActiveFocus(Qt.PopupFocusReason)
+    }
+
     function show(key) {
         const row = monitor.rows.indexOf(key);
         if (row >= 0) {
@@ -59,31 +79,6 @@ Item {
     readonly property bool searching: monitor.query !== ""
     onDetailedChanged: Qt.callLater(() => show(monitor.chosen))
     onSearchingChanged: if (!searching) Qt.callLater(() => show(monitor.chosen))
-
-    component Segment: QQC2.AbstractButton {
-        id: segment
-        property bool on
-        implicitHeight: 28
-        leftPadding: 14
-        rightPadding: 14
-        hoverEnabled: true
-        Accessible.role: Accessible.RadioButton
-        Accessible.name: text
-        Accessible.checked: on
-        background: Rectangle {
-            radius: 10
-            color: segment.on ? page.look.control : "transparent"
-            border.width: segment.visualFocus ? 2 : 0
-            border.color: page.look.ring
-        }
-        contentItem: QQC2.Label {
-            text: segment.text
-            color: segment.on ? page.look.chosenText : page.look.text
-            font.weight: segment.on ? Font.DemiBold : Font.Normal
-            horizontalAlignment: Text.AlignHCenter
-            verticalAlignment: Text.AlignVCenter
-        }
-    }
 
     // the head of a column: its total, its name, and whether the list is in its order
     component Head: QQC2.AbstractButton {
@@ -215,8 +210,8 @@ Item {
                     id: segments
                     anchors.centerIn: parent
                     spacing: 2
-                    Segment { text: page.look.t("By app", "Per app"); on: !page.monitor.detailed; onClicked: page.monitor.detailed = false }
-                    Segment { text: page.look.t("Details", "Dettagli"); on: page.monitor.detailed; onClicked: page.monitor.detailed = true }
+                    Segment { look: page.look; text: page.look.t("By app", "Per app"); on: !page.monitor.detailed; onClicked: page.monitor.detailed = false }
+                    Segment { look: page.look; text: page.look.t("Details", "Dettagli"); on: page.monitor.detailed; onClicked: page.monitor.detailed = true }
                 }
             }
             QQC2.AbstractButton {
@@ -374,7 +369,7 @@ Item {
                     Binding {
                         target: page.monitor
                         property: "held"
-                        value: page.visible && (hover.hovered || keys.running)
+                        value: page.visible && (hover.hovered || keys.running || menu.visible)
                     }
                     Timer { id: keys; interval: 6000 }
 
@@ -430,6 +425,15 @@ Item {
                                 page.monitor.toggle(item.key);
                             }
                             break;
+                        case Qt.Key_Menu:
+                            page.openMenu(item, 60, item?.height ?? 0);
+                            break;
+                        case Qt.Key_F10:
+                            if (!(event.modifiers & Qt.ShiftModifier)) {
+                                return;
+                            }
+                            page.openMenu(item, 60, item?.height ?? 0);
+                            break;
                         default:
                             return;
                         }
@@ -460,7 +464,7 @@ Item {
                         required property real networkHeat
                         required property string gpuText
                         required property real gpuHeat
-                        readonly property bool chosen: !indented && kind !== 0 && key === page.monitor.chosen
+                        readonly property bool chosen: kind !== 0 && key === page.monitor.chosen
 
                         width: ListView.view.width
                         height: kind === 0 ? 36 : indented ? 31 : page.monitor.detailed ? 34 : 40
@@ -481,7 +485,17 @@ Item {
                             id: area
                             anchors.fill: parent
                             hoverEnabled: true
+                            acceptedButtons: Qt.LeftButton | Qt.RightButton
+                            // (at the press, as every menu here)
+                            onPressed: mouse => {
+                                if (mouse.button === Qt.RightButton) {
+                                    page.openMenu(row, mouse.x, mouse.y);
+                                }
+                            }
                             onClicked: mouse => {
+                                if (mouse.button === Qt.RightButton) {
+                                    return;
+                                }
                                 list.currentIndex = row.index;
                                 list.forceActiveFocus(Qt.MouseFocusReason);
                                 if (row.kind === 0 || (row.expandable && mouse.x < 36)) {
@@ -490,7 +504,7 @@ Item {
                                     page.choose(row.index);
                                 }
                             }
-                            onDoubleClicked: if (row.kind === 1 && row.expandable) page.monitor.toggle(row.key)
+                            onDoubleClicked: mouse => { if (mouse.button === Qt.LeftButton && row.kind === 1 && row.expandable) page.monitor.toggle(row.key); }
                         }
 
                         Shape {

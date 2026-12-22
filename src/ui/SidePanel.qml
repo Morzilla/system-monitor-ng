@@ -136,6 +136,7 @@ Card {
                 Fact { name: "GPU"; value: panel.app.gpu ?? "" }
                 Fact { name: panel.look.t("Processes", "Processi"); value: panel.app.count ?? "" }
                 Fact { name: "PID"; value: panel.app.pid ?? "" }
+                Fact { name: panel.look.t("Cores it may use", "Core che può usare"); value: panel.app.cores ?? "" }
                 Fact { name: panel.look.t("Running for", "Aperta da"); value: panel.app.since ?? "" }
                 Fact { name: panel.look.t("Program", "Programma"); value: panel.app.program ?? ""; path: true }
             }
@@ -158,7 +159,7 @@ Card {
             Accessible.role: Accessible.AlertMessage
         }
         ColumnLayout {
-            visible: !(panel.app.system ?? true) && !panel.app.mixed
+            visible: panel.app.allowed ?? false
             Layout.fillWidth: true
             spacing: 8
             QQC2.AbstractButton {
@@ -217,7 +218,9 @@ Card {
                 wrapMode: Text.Wrap
                 color: panel.look.hint
                 font: Kirigami.Theme.smallFont
-                text: (panel.app.asks ? panel.look.t("Close asks it to quit and lets you save.", "Chiudi le chiede di uscire e ti lascia salvare.")
+                text: panel.app.system ? panel.look.t("It is part of the system: Close asks it to end, Force close stops it at once. You are asked before.",
+                                                      "Fa parte del sistema: Chiudi le chiede di finire, Forza chiusura la ferma subito. Prima ti viene chiesta conferma.")
+                    : (panel.app.asks ? panel.look.t("Close asks it to quit and lets you save.", "Chiudi le chiede di uscire e ti lascia salvare.")
                     : panel.app.windowsKnown ? panel.look.t("Close asks it to quit.", "Chiudi le chiede di uscire.")
                     : panel.look.t("Close asks it to quit, but what is not saved may be lost.", "Chiudi le chiede di uscire, ma quello che non hai salvato può andare perso."))
                     + " " + panel.look.t("Force close stops it at once.", "Forza chiusura la ferma subito.")
@@ -234,7 +237,7 @@ Card {
             }
         }
         Rectangle {
-            visible: (panel.app.system || panel.app.mixed) ?? false
+            visible: (panel.app.present ?? false) && !panel.app.allowed
             Layout.fillWidth: true
             implicitHeight: why.implicitHeight + 22
             radius: 11
@@ -246,9 +249,22 @@ Card {
                 text: panel.app.mixed
                     ? panel.look.t("These are commands of different sessions, with nothing to do with each other. To close one of them, choose it under Details.",
                                    "Sono comandi di sessioni diverse, che non c'entrano fra loro. Per chiuderne uno, sceglilo in Dettagli.")
+                    : panel.monitor.admin === "on" && panel.app.several
+                    ? panel.look.t("There are several pieces of the system in here. Open the row, or go to Details, and choose one of them.",
+                                   "Qui dentro ci sono più pezzi del sistema. Apri la riga, o vai in Dettagli, e scegline uno.")
+                    : panel.monitor.admin === "on"
+                    ? panel.look.t("It is the heart of the system: not even the administrator can close it from here.", "È il cuore del sistema: da qui non può chiuderlo nemmeno l'amministratore.")
                     : panel.look.t("It is part of the system: without it the desktop may stop working. That is why there is no Close button here.",
                                    "Fa parte del sistema: se si chiude, il desktop può smettere di funzionare. Per questo qui non c'è il pulsante Chiudi.")
             }
+        }
+        QQC2.Button {
+            Layout.fillWidth: true
+            visible: (panel.app.system ?? false) && !panel.app.allowed && ["off", "asking"].includes(panel.monitor.admin)
+            enabled: panel.monitor.admin === "off"
+            icon.name: "system-lock-screen-symbolic"
+            text: panel.look.t("Manage as administrator…", "Gestisci come amministratore…")
+            onClicked: panel.monitor.startAdmin()
         }
     }
 
@@ -260,16 +276,25 @@ Card {
             if (panel.monitor.asked.name !== undefined) {
                 confirm.name = panel.monitor.asked.name;
                 confirm.count = panel.monitor.asked.count;
+                confirm.system = panel.monitor.asked.system;
+                confirm.gentle = panel.monitor.asked.gentle;
                 confirm.open();
             } else {
                 confirm.close();
             }
         }
     }
+    CoresDialog {
+        monitor: panel.monitor
+        look: panel.look
+        onDone: panel.done()
+    }
     QQC2.Popup {
         id: confirm
         property string name
         property int count
+        property bool system
+        property bool gentle
         parent: QQC2.Overlay.overlay
         anchors.centerIn: parent
         width: Math.min(440, parent.width - 40)
@@ -302,12 +327,14 @@ Card {
                 font.weight: Font.DemiBold
                 wrapMode: Text.Wrap
                 textFormat: Text.PlainText
-                text: panel.look.t("Force %1 to close?", "Forzare la chiusura di %1?").arg(confirm.name)
+                text: (confirm.gentle ? panel.look.t("Close %1?", "Chiudere %1?") : panel.look.t("Force %1 to close?", "Forzare la chiusura di %1?")).arg(confirm.name)
             }
             QQC2.Label {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
-                text: panel.look.t("It stops at once, without saving: what you have not saved in it is lost.", "Si ferma subito, senza salvare: quello che non hai salvato va perso.")
+                text: (confirm.system ? panel.look.t("It is part of the system: without it the desktop, the network or the whole session may stop, and what you have not saved is lost. If it is a service, the system may start it again by itself.",
+                                                     "Fa parte del sistema: senza, possono fermarsi il desktop, la rete o tutta la sessione, e quello che non hai salvato va perso. Se è un servizio, il sistema può riavviarlo da solo.")
+                    : panel.look.t("It stops at once, without saving: what you have not saved in it is lost.", "Si ferma subito, senza salvare: quello che non hai salvato va perso."))
                     + (confirm.count > 1 ? " " + panel.look.t("It has %1 processes, and all of them are stopped.", "Ha %1 processi, e vengono fermati tutti.").arg(confirm.count) : "")
             }
             RowLayout {
@@ -323,8 +350,8 @@ Card {
                     Keys.onEnterPressed: click()
                 }
                 QQC2.Button {
-                    text: panel.look.t("Force close", "Forza chiusura")
-                    icon.name: "process-stop"
+                    text: confirm.gentle ? panel.look.t("Close", "Chiudi") : panel.look.t("Force close", "Forza chiusura")
+                    icon.name: confirm.gentle ? "window-close" : "process-stop"
                     onClicked: panel.monitor.forceClose()
                     Keys.onReturnPressed: click()
                     Keys.onEnterPressed: click()

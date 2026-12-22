@@ -3,6 +3,7 @@
 
 # what the tests use too: no window in it
 add_library(sysmoncore STATIC
+    admin.cpp admin.h
     format.cpp format.h
     gpuuse.cpp gpuuse.h
     grouping.cpp grouping.h
@@ -13,6 +14,15 @@ add_library(sysmoncore STATIC
 target_include_directories(sysmoncore PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(sysmoncore PUBLIC Qt6::Core Qt6::DBus KF6::CoreAddons KF6::Service)
 
+# what acts on the system's own processes, as root: started with pkexec, see helper.cpp
+set(SYSMON_HELPER "${KDE_INSTALL_FULL_LIBEXECDIR}/ng-system-monitor-helper")
+target_compile_definitions(sysmoncore PRIVATE SYSMON_HELPER="${SYSMON_HELPER}")
+add_executable(ng-system-monitor-helper helper.cpp)
+install(TARGETS ng-system-monitor-helper DESTINATION ${KDE_INSTALL_LIBEXECDIR})
+# (polkit reads it only from /usr/share; from elsewhere the password is asked for with polkit's own words)
+configure_file(org.ng.systemmonitor.policy.in org.ng.systemmonitor.policy @ONLY)
+install(FILES ${CMAKE_CURRENT_BINARY_DIR}/org.ng.systemmonitor.policy DESTINATION ${KDE_INSTALL_DATADIR}/polkit-1/actions)
+
 # the pages and what feeds them, a QML module inside the program
 qt_add_library(sysmonui STATIC)
 qt_policy(SET QTP0001 NEW)
@@ -21,7 +31,10 @@ set(pages
     ui/Main.qml
     ui/ProcessesPage.qml
     ui/PerformancePage.qml
+    ui/Segment.qml
     ui/SidePanel.qml
+    ui/CoresDialog.qml
+    ui/ProcessMenu.qml
     ui/MinuteGraph.qml
     ui/Card.qml
     ui/Look.qml
@@ -43,6 +56,7 @@ qt_add_qml_module(sysmonui
 )
 target_link_libraries(sysmonui PUBLIC
     sysmoncore
+    KF6::ConfigCore
     KF6::WindowSystem
     KSysGuard::ProcessCore
     KSysGuard::Sensors

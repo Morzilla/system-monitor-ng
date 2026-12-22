@@ -6,6 +6,7 @@
 
 #include <QDir>
 #include <QFile>
+#include <QMap>
 
 #include <unistd.h>
 
@@ -156,4 +157,47 @@ double Proc::ticksPerSecond()
 qint64 Proc::ticksNow()
 {
     return qint64(uptime() * ticksPerSecond());
+}
+
+namespace
+{
+QByteArray line(const QString &path)
+{
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? file.readAll().trimmed() : QByteArray();
+}
+
+// "0-3,8": the kernel's way to write a list
+QList<int> numbers(const QByteArray &text)
+{
+    QList<int> list;
+    const auto parts = text.split(',');
+    for (const QByteArray &part : parts) {
+        bool ok = false;
+        const int first = part.left(part.contains('-') ? part.indexOf('-') : part.size()).toInt(&ok);
+        const int last = part.contains('-') ? part.mid(part.indexOf('-') + 1).toInt() : first;
+        for (int number = first; ok && number <= last; ++number) {
+            list.append(number);
+        }
+    }
+    return list;
+}
+}
+
+const QList<Core> &Proc::cores()
+{
+    static const QList<Core> all = [] {
+        const QString folder = QStringLiteral("/sys/devices/system/cpu/");
+        const QList<int> saving = numbers(line(QStringLiteral("/sys/devices/cpu_atom/cpus")));
+        QMap<int, Core> byFirst; // (by its first thread, that is also the order people see everywhere)
+        const auto online = numbers(line(folder + QStringLiteral("online")));
+        for (const int cpu : online) {
+            const auto together = numbers(line(folder + QStringLiteral("cpu%1/topology/thread_siblings_list").arg(cpu)));
+            Core &core = byFirst[together.isEmpty() ? cpu : together.constFirst()];
+            core.cpus.append(cpu);
+            core.saving = saving.contains(cpu);
+        }
+        return byFirst.values();
+    }();
+    return all;
 }

@@ -50,6 +50,10 @@ class Machine : public QObject
     Q_PROPERTY(bool detailed READ detailed WRITE setDetailed NOTIFY updated)
     /** the service with the sensors does not answer */
     Q_PROPERTY(bool silent READ silent NOTIFY updated)
+    /** the processor's graph, one for each of its threads instead of one for all */
+    Q_PROPERTY(bool byCore READ byCore WRITE setByCore NOTIFY updated)
+    /** {name, now, value, values} of each thread, the ones of a core together */
+    Q_PROPERTY(QVariantList cores READ cores NOTIFY updated)
     Q_PROPERTY(QString summary READ summary NOTIFY updated)
 
 public:
@@ -66,6 +70,9 @@ public:
     bool detailed() const;
     void setDetailed(bool detailed);
     bool silent() const;
+    bool byCore() const;
+    void setByCore(bool byCore);
+    QVariantList cores() const;
     QString summary() const;
 
     /** nobody is looking: the sensors are let go */
@@ -98,6 +105,15 @@ private:
         History history{};
     };
 
+    struct Thread {
+        QString sensor{};
+        QString name{};
+        QString now{};
+        double value = 0;
+        bool ready = false;
+        History history{};
+    };
+
     void look();
     void sensorsFound(const QStringList &ids);
     QString networkSignature() const;
@@ -113,6 +129,8 @@ private:
     std::map<QString, std::unique_ptr<Metric>> m_metrics;
     std::unique_ptr<KSysGuard::SensorQuery> m_query;
     QList<Card> m_cards;
+    QList<Thread> m_cpuThreads;
+    bool m_byCore = false;
     QStringList m_diskReads, m_diskWrites, m_downloads, m_uploads, m_received, m_sent;
     QString m_wifi; // the wireless device's sensors, if there is one
     QString m_diskHeat;
