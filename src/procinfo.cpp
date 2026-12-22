@@ -1,0 +1,159 @@
+/*
+    SPDX-FileCopyrightText: 2026 Morzilla
+    SPDX-License-Identifier: GPL-2.0-or-later
+*/
+#include "procinfo.h"
+
+#include <QDir>
+#include <QFile>
+
+#include <unistd.h>
+
+using namespace Qt::StringLiterals;
+
+namespace
+{
+QByteArray readFile(qint64 pid, const char *name)
+{
+    QFile file(u"/proc/%1/%2"_s.arg(pid).arg(QLatin1StringView(name)));
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+}
+
+// the fields of /proc/PID/stat after the name, which may itself hold spaces and brackets: [0] is the state
+QList<QByteArray> statFields(const QByteArray &stat)
+{
+    const auto end = stat.lastIndexOf(')');
+    return end < 0 ? QList<QByteArray>() : stat.mid(end + 2).split(' ');
+}
+constexpr int PpidField = 1;
+constexpr int GroupField = 2;
+constexpr int StartTimeField = 19;
+}
+
+QList<qint64> Proc::all()
+{
+    QList<qint64> ids;
+    const auto names = QDir(u"/proc"_s).entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Unsorted);
+    for (const QString &name : names) {
+        bool ok = false;
+        const qint64 pid = name.toLongLong(&ok);
+        if (ok) {
+            ids.append(pid);
+        }
+    }
+    return ids;
+}
+
+std::optional<ProcessStat> Proc::stat(qint64 pid)
+{
+    const auto fields = statFields(readFile(pid, "stat"));
+    if (fields.size() <= StartTimeField) {
+        return std::nullopt;
+    }
+    return ProcessStat{.state = fields[0].isEmpty() ? char(0) : fields[0][0],
+                       .ppid = fields[PpidField].toLongLong(),
+                       .group = fields[GroupField].toLongLong(),
+                       .startTime = fields[StartTimeField].toLongLong()};
+}
+
+std::optional<ProcessFacts> Proc::read(qint64 pid)
+{
+    const QByteArray stat = readFile(pid, "stat");
+    const auto fields = statFields(stat);
+    if (fields.size() <= StartTimeField) {
+        return std::nullopt;
+    }
+    ProcessFacts facts;
+    facts.pid = pid;
+    facts.ppid = fields[PpidField].toLongLong();
+    facts.startTime = fields[StartTimeField].toLongLong();
+    const auto open = stat.indexOf('(');
+    facts.name = QString::fromUtf8(stat.mid(open + 1, stat.lastIndexOf(')') - open - 1));
+
+    const auto status = readFile(pid, "status").split('\n');
+    for (const QByteArray &line : status) {
+        if (line.startsWith("Uid:")) {
+            const auto ids = line.mid(4).simplified().split(' ');
+            if (ids.size() >= 2) {
+                facts.realUid = ids[0].toLongLong();
+                facts.uid = ids[1].toLongLong();
+            }
+            break;
+        }
+    }
+    facts.command = QString::fromUtf8(readFile(pid, "cmdline").replace('\0', ' ')).trimmed();
+    facts.exe = exe(pid);
+    facts.cgroup = cgroup(pid);
+    return facts;
+}
+
+qint64 Proc::startTime(qint64 pid)
+{
+    const auto now = stat(pid);
+    return now ? now->startTime : 0;
+}
+
+QString Proc::cgroup(qint64 pid)
+{
+    // ("0::/user.slice/…": the only line there is with cgroups v2)
+    const auto lines = readFile(pid, "cgroup").split('\n');
+    for (const QByteArray &line : lines) {
+        if (line.startsWith("0::")) {
+            return QString::fromUtf8(line.mid(3));
+        }
+    }
+    return {};
+}
+
+QString Proc::exe(qint64 pid)
+{
+    QString path = QFile::symLinkTarget(u"/proc/%1/exe"_s.arg(pid));
+    // (a program updated while it runs)
+    if (path.endsWith(" (deleted)"_L1)) {
+        path.chop(10);
+    }
+    return path;
+}
+
+qint64 Proc::pss(qint64 pid)
+{
+    const auto lines = readFile(pid, "smaps_rollup").split('\n');
+    for (const QByteArray &line : lines) {
+        if (line.startsWith("Pss:")) {
+            return line.mid(4).simplified().split(' ').constFirst().toLongLong() * 1024;
+        }
+    }
+    return -1;
+}
+
+bool Proc::canReadIo(qint64 pid)
+{
+    return !readFile(pid, "io").isEmpty();
+}
+
+QList<qint64> Proc::threads(qint64 pid)
+{
+    QList<qint64> ids;
+    const auto names = QDir(u"/proc/%1/task"_s.arg(pid)).entryList(QDir::Dirs | QDir::NoDotAndDotDot);
+    for (const QString &name : names) {
+        ids.append(name.toLongLong());
+    }
+    return ids;
+}
+
+double Proc::uptime()
+{
+    QFile file(u"/proc/uptime"_s);
+    return file.open(QIODevice::ReadOnly) ? file.readAll().split(' ').constFirst().toDouble() : 0;
+}
+
+double Proc::ticksPerSecond()
+{
+    static const double ticks = double(sysconf(_SC_CLK_TCK));
+    return ticks;
+}
+
+qint64 Proc::ticksNow()
+{
+    return qint64(uptime() * ticksPerSecond());
+}

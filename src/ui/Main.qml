@@ -1,0 +1,126 @@
+/*
+    SPDX-FileCopyrightText: 2026 Morzilla
+    SPDX-License-Identifier: GPL-2.0-or-later
+*/
+// System Monitor NG (mock-ups of 2026-12-22): at the left the pages, Processes and Performance. The window's
+// background is the theme's: here there are only frosts over it.
+
+import QtQuick
+import QtQuick.Controls as QQC2
+import QtQuick.Layouts
+import org.kde.kirigami as Kirigami
+
+Kirigami.AbstractApplicationWindow {
+    id: root
+
+    title: (page === "processes" ? look.t("Processes", "Processi") : look.t("Performance", "Prestazioni")) + " — " + look.t("System Monitor NG", "Monitor di sistema NG")
+    width: Math.min(Screen.desktopAvailableWidth, 1360)
+    height: Math.min(Screen.desktopAvailableHeight, 840)
+    minimumWidth: 900
+    minimumHeight: 560
+    visible: true
+
+    property string page: "processes"
+    // (the names of the pages make room for the list in a small window)
+    readonly property bool narrow: width < 1080
+
+    Look { id: look }
+    Monitor {
+        id: monitor
+        window: root
+        onReveal: root.page = "processes"
+    }
+
+    Shortcut { sequences: [StandardKey.Quit]; onActivated: Qt.quit() }
+    Shortcut { sequence: "Ctrl+1"; onActivated: root.page = "processes" }
+    Shortcut { sequence: "Ctrl+2"; onActivated: root.page = "performance" }
+
+    component PageButton: QQC2.AbstractButton {
+        id: button
+        property string name
+        property string iconName
+        readonly property bool current: root.page === name
+        Layout.fillWidth: true
+        implicitHeight: 38
+        hoverEnabled: true
+        focusPolicy: Qt.StrongFocus
+        onClicked: root.page = name
+        Accessible.role: Accessible.PageTab
+        Accessible.name: text
+        Accessible.selected: current
+        QQC2.ToolTip.text: text
+        QQC2.ToolTip.visible: root.narrow && hovered
+        background: Rectangle {
+            radius: 12
+            color: button.current ? look.chosen : button.hovered ? look.control : "transparent"
+            border.width: button.visualFocus ? 2 : 0
+            border.color: look.ring
+        }
+        contentItem: Item {
+            Kirigami.Icon {
+                id: pageIcon
+                x: root.narrow ? (parent.width - width) / 2 : 12
+                anchors.verticalCenter: parent.verticalCenter
+                width: 16
+                height: 16
+                source: button.iconName
+                isMask: true
+                color: button.current ? look.chosenText : look.text
+            }
+            QQC2.Label {
+                visible: !root.narrow
+                anchors { left: pageIcon.right; leftMargin: 11; right: parent.right; rightMargin: 8; verticalCenter: parent.verticalCenter }
+                text: button.text
+                elide: Text.ElideRight
+                color: button.current ? look.chosenText : look.text
+                font.weight: button.current ? Font.DemiBold : Font.Normal
+            }
+        }
+    }
+
+    RowLayout {
+        anchors.fill: parent
+        spacing: 0
+
+        Rectangle {
+            Layout.fillHeight: true
+            Layout.preferredWidth: root.narrow ? 58 : 206
+            color: look.dark ? Qt.rgba(1, 1, 1, 0.05) : Qt.rgba(1, 1, 1, 0.30)
+            topRightRadius: 14
+            ColumnLayout {
+                anchors.fill: parent
+                anchors.margins: 10
+                spacing: 3
+                PageButton { name: "processes"; text: look.t("Processes", "Processi"); iconName: "view-list-details-symbolic" }
+                PageButton { name: "performance"; text: look.t("Performance", "Prestazioni"); iconName: "speedometer-symbolic" }
+                Item { Layout.fillHeight: true }
+                QQC2.Label {
+                    visible: !root.narrow
+                    Layout.fillWidth: true
+                    Layout.margins: 10
+                    text: monitor.machine.summary
+                    color: look.hint
+                    font: Kirigami.Theme.smallFont
+                    lineHeight: 1.2
+                    wrapMode: Text.Wrap
+                }
+            }
+        }
+
+        ProcessesPage {
+            visible: root.page === "processes"
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            monitor: monitor
+            look: look
+        }
+        PerformancePage {
+            visible: root.page === "performance"
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            monitor: monitor
+            look: look
+            onAllProcesses: root.page = "processes"
+        }
+    }
+}

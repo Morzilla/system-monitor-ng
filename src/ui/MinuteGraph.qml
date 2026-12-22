@@ -1,0 +1,64 @@
+/*
+    SPDX-FileCopyrightText: 2026 Morzilla
+    SPDX-License-Identifier: GPL-2.0-or-later
+*/
+// A figure over the last minute. The newest value is at the right edge; a minute that has just begun starts from
+// the right, so that nothing is drawn where nothing was measured.
+
+import QtQuick
+import QtQuick.Shapes
+
+Item {
+    id: graph
+
+    property var values: []
+    property real peak: 100 // the value at the upper edge
+    property color color: "steelblue"
+    property color line: "#30808080"
+    property int lines: 3
+    property real thickness: 1.8
+    readonly property int length: 28 // (values in a minute, History::Length)
+
+    readonly property var points: {
+        const list = [];
+        const count = values.length;
+        const inset = thickness / 2;
+        for (let i = 0; i < count; ++i) {
+            const x = width * (length - count + i) / (length - 1);
+            const share = Math.max(0, Math.min(1, values[i] / peak));
+            list.push(Qt.point(x, height - inset - share * (height - 2 * inset)));
+        }
+        return list;
+    }
+
+    Repeater {
+        model: graph.lines
+        Rectangle {
+            required property int index
+            width: graph.width
+            height: 1
+            y: Math.round((graph.height - 1) * index / (graph.lines - 1))
+            color: graph.line
+        }
+    }
+    Shape {
+        anchors.fill: parent
+        visible: graph.points.length > 1
+        preferredRendererType: Shape.CurveRenderer
+        ShapePath {
+            strokeColor: "transparent"
+            strokeWidth: -1
+            fillColor: Qt.alpha(graph.color, 0.18)
+            PathPolyline {
+                path: graph.points.length > 1 ? [Qt.point(graph.points[0].x, graph.height)].concat(graph.points, [Qt.point(graph.width, graph.height), Qt.point(graph.points[0].x, graph.height)]) : []
+            }
+        }
+        ShapePath {
+            strokeColor: graph.color
+            strokeWidth: graph.thickness
+            fillColor: "transparent"
+            joinStyle: ShapePath.RoundJoin
+            PathPolyline { path: graph.points }
+        }
+    }
+}

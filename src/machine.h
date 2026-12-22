@@ -1,0 +1,131 @@
+/*
+    SPDX-FileCopyrightText: 2026 Morzilla
+    SPDX-License-Identifier: GPL-2.0-or-later
+*/
+// The computer as a whole: processor, memory, disk, network and graphics over the last minute, from the sensors of
+// Plasma (ksystemstats). Only what a sensor really gives is shown: a card or a detail without one is left out.
+#pragma once
+
+#include <QList>
+#include <QObject>
+#include <QVariant>
+#include <qqmlintegration.h>
+
+#include <map>
+#include <memory>
+#include <optional>
+
+namespace KSysGuard
+{
+class Sensor;
+class SensorQuery;
+}
+
+/** the last minute of a figure, one value every update */
+class History
+{
+public:
+    static constexpr int Interval = 2; // seconds, a little over: 2.2 with the work and the pause in between
+    static constexpr int Length = 28;
+
+    void add(double value);
+    const QList<double> &values() const
+    {
+        return m_values;
+    }
+
+private:
+    QList<double> m_values;
+};
+
+class Machine : public QObject
+{
+    Q_OBJECT
+    QML_ELEMENT
+    QML_UNCREATABLE("the monitor has one")
+    Q_PROPERTY(QVariantList cards READ cards NOTIFY updated)
+    Q_PROPERTY(QVariantMap current READ current NOTIFY updated)
+    Q_PROPERTY(QString chosen READ chosen WRITE setChosen NOTIFY updated)
+    /** the page with the details is open: only then the sensors for them are asked for */
+    Q_PROPERTY(bool detailed READ detailed WRITE setDetailed NOTIFY updated)
+    /** the service with the sensors does not answer */
+    Q_PROPERTY(bool silent READ silent NOTIFY updated)
+    Q_PROPERTY(QString summary READ summary NOTIFY updated)
+
+public:
+    explicit Machine(QObject *parent = nullptr);
+    ~Machine() override;
+
+    /** once every History::Interval, by the list's own clock, so that there is only one */
+    void tick(int processCount);
+
+    QVariantList cards() const;
+    QVariantMap current() const;
+    QString chosen() const;
+    void setChosen(const QString &id);
+    bool detailed() const;
+    void setDetailed(bool detailed);
+    bool silent() const;
+    QString summary() const;
+
+    /** nobody is looking: the sensors are let go */
+    void setResting(bool resting);
+
+    /** nothing when there is no sensor for it */
+    std::optional<double> cpu() const; // percent
+    std::optional<double> memoryUsed() const; // 0…1
+    double memoryTotal() const;
+    std::optional<double> disk() const; // bytes a second
+    std::optional<double> network() const;
+    std::optional<double> gpu() const; // percent
+
+Q_SIGNALS:
+    void updated();
+
+private:
+    struct Metric;
+    struct Card {
+        QString id{};
+        QString name{};
+        QString title{};
+        QString model{};
+        QString color{};
+        QString now{};
+        QString sub{};
+        double top = 100; // the value at the upper edge of the graph
+        QString topText{};
+        bool ready = false;
+        History history{};
+    };
+
+    void look();
+    void sensorsFound(const QStringList &ids);
+    QString networkSignature() const;
+    std::optional<double> value(const QString &id) const;
+    std::optional<double> sum(const QStringList &ids) const;
+    std::optional<double> warm(const QString &id) const;
+    QString text(const QString &id) const;
+    void want(const QString &id, bool onlyDetailed = false);
+    Card *card(const QString &id);
+    void updateCards();
+    QVariantList facts(const QString &id) const;
+
+    std::map<QString, std::unique_ptr<Metric>> m_metrics;
+    std::unique_ptr<KSysGuard::SensorQuery> m_query;
+    QList<Card> m_cards;
+    QStringList m_diskReads, m_diskWrites, m_downloads, m_uploads, m_received, m_sent;
+    QString m_wifi; // the wireless device's sensors, if there is one
+    QString m_diskHeat;
+    QString m_gpu; // "gpu/gpu0"
+    QString m_signature;
+    QString m_chosen;
+    QString m_cpuModel;
+    int m_cores = 0;
+    int m_threads = 0;
+    int m_processes = 0;
+    int m_ticks = 0;
+    int m_lookAgain = 0;
+    bool m_detailed = false;
+    bool m_resting = false;
+    bool m_startAgain = false; // the last minute has a hole in it
+};

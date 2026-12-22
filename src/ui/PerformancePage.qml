@@ -1,0 +1,295 @@
+/*
+    SPDX-FileCopyrightText: 2026 Morzilla
+    SPDX-License-Identifier: GPL-2.0-or-later
+*/
+// The computer as a whole: one card for each part, and the chosen one in large with who uses it most and its
+// details.
+
+import QtQuick
+import QtQuick.Controls as QQC2
+import QtQuick.Layouts
+import org.kde.kirigami as Kirigami
+
+Item {
+    id: page
+
+    required property Monitor monitor
+    required property Look look
+    readonly property Machine machine: monitor.machine
+    readonly property var part: machine.current
+
+    signal allProcesses
+
+    // one of those who use the most: in a narrow card its bar goes under the name, which needs the room
+    component User: GridLayout {
+        id: user
+        property var data_: ({})
+        property bool quiet
+        readonly property bool narrow: width < 340
+        Layout.fillWidth: true
+        Layout.preferredHeight: 34
+        columns: narrow ? 2 : 3
+        columnSpacing: 12
+        rowSpacing: 3
+        QQC2.Label {
+            id: userName
+            Layout.row: 0
+            Layout.column: 0
+            Layout.fillWidth: user.narrow
+            Layout.preferredWidth: user.narrow ? 0 : Math.min(190, user.width * 0.4)
+            text: user.data_.name ?? ""
+            textFormat: Text.PlainText
+            font.weight: Font.Medium
+            elide: Text.ElideRight
+            HoverHandler { id: userHover }
+            QQC2.ToolTip.text: text
+            QQC2.ToolTip.visible: truncated && userHover.hovered
+            QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+        }
+        Rectangle {
+            Layout.row: user.narrow ? 1 : 0
+            Layout.column: user.narrow ? 0 : 1
+            Layout.columnSpan: user.narrow ? 2 : 1
+            Layout.fillWidth: true
+            implicitHeight: user.narrow ? 6 : 8
+            radius: 4
+            color: page.look.line
+            Rectangle {
+                width: Math.max(parent.height, parent.width * (user.data_.share ?? 0))
+                height: parent.height
+                radius: 4
+                color: user.quiet ? page.look.hint : page.part.color ?? "gray"
+                opacity: user.quiet ? 0.6 : 1
+            }
+        }
+        QQC2.Label {
+            Layout.row: 0
+            Layout.column: user.narrow ? 1 : 2
+            Layout.preferredWidth: user.narrow ? -1 : 84
+            horizontalAlignment: Text.AlignRight
+            text: user.data_.text ?? ""
+            font.features: { "tnum": 1 }
+        }
+    }
+
+    Binding {
+        target: page.machine
+        property: "detailed"
+        value: page.visible
+    }
+
+    Kirigami.PlaceholderMessage {
+        anchors.centerIn: parent
+        width: parent.width - 120
+        visible: page.machine.silent
+        icon.name: "speedometer"
+        text: page.look.t("No figures", "Nessun dato")
+        explanation: page.look.t("The service that measures the computer (ksystemstats) does not answer.", "Il servizio che misura il computer (ksystemstats) non risponde.")
+    }
+
+    RowLayout {
+        anchors { fill: parent; leftMargin: 18; rightMargin: 18; topMargin: 8; bottomMargin: 18 }
+        spacing: 16
+        visible: !page.machine.silent
+
+        ColumnLayout {
+            Layout.preferredWidth: 252
+            Layout.maximumWidth: 252
+            Layout.alignment: Qt.AlignTop
+            spacing: 9
+            Kirigami.Heading {
+                text: page.look.t("Performance", "Prestazioni")
+                level: 1
+                font.weight: Font.DemiBold
+                // (as high as the first row of the other page, so that it stays where it is)
+                Layout.preferredHeight: 36
+                verticalAlignment: Text.AlignVCenter
+            }
+            QQC2.Label {
+                visible: page.machine.cards.length === 0
+                Layout.fillWidth: true
+                text: page.look.t("Measuring…", "Sto misurando…")
+                color: page.look.hint
+            }
+            Repeater {
+                // (by number and not by the list itself: a new list every two seconds would make new cards each time)
+                model: page.machine.cards.length
+                QQC2.AbstractButton {
+                    id: card
+                    required property int index
+                    readonly property var data_: page.machine.cards[index] ?? {}
+                    readonly property bool current: page.machine.chosen === data_.id
+                    Layout.fillWidth: true
+                    implicitHeight: 82
+                    leftPadding: 13
+                    rightPadding: 13
+                    hoverEnabled: true
+                    onClicked: page.machine.chosen = data_.id
+                    Accessible.role: Accessible.RadioButton
+                    Accessible.checked: current
+                    Accessible.name: (data_.name ?? "") + " " + (data_.now ?? "")
+                    background: Rectangle {
+                        radius: 14
+                        color: card.current ? page.look.chosen : page.look.card
+                        border.width: card.visualFocus ? 2 : 1
+                        border.color: card.current || card.visualFocus ? page.look.ring : card.hovered ? Qt.alpha(page.look.accent, 0.45) : page.look.cardEdge
+                    }
+                    contentItem: RowLayout {
+                        spacing: 12
+                        Rectangle {
+                            implicitWidth: 76
+                            implicitHeight: 42
+                            radius: 7
+                            color: "transparent"
+                            border.color: page.look.line
+                            MinuteGraph {
+                                anchors.fill: parent
+                                anchors.margins: 1
+                                lines: 0
+                                thickness: 1.6
+                                values: card.data_.values ?? []
+                                peak: card.data_.top ?? 100
+                                color: card.data_.color ?? "gray"
+                            }
+                        }
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 0
+                            QQC2.Label { Layout.fillWidth: true; text: card.data_.name ?? ""; font.weight: Font.DemiBold; elide: Text.ElideRight }
+                            QQC2.Label { Layout.fillWidth: true; text: card.data_.now ?? ""; font.weight: Font.DemiBold; font.pointSize: Kirigami.Theme.defaultFont.pointSize * 1.2; elide: Text.ElideRight }
+                            QQC2.Label { Layout.fillWidth: true; text: card.data_.sub ?? ""; color: page.look.hint; font: Kirigami.Theme.smallFont; elide: Text.ElideRight }
+                        }
+                    }
+                }
+            }
+        }
+
+        ColumnLayout {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            spacing: 14
+
+            Card {
+                look: page.look
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                Layout.minimumHeight: 220
+                ColumnLayout {
+                    anchors { fill: parent; leftMargin: 20; rightMargin: 20; topMargin: 18; bottomMargin: 18 }
+                    spacing: 12
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 12
+                        Kirigami.Heading { level: 2; text: page.part.title ?? ""; font.weight: Font.DemiBold; Layout.alignment: Qt.AlignBaseline }
+                        QQC2.Label { Layout.fillWidth: true; Layout.alignment: Qt.AlignBaseline; text: page.part.model ?? ""; textFormat: Text.PlainText; color: page.look.hint; elide: Text.ElideRight }
+                        QQC2.Label { Layout.alignment: Qt.AlignBaseline; text: page.part.now ?? ""; font.pointSize: Kirigami.Theme.defaultFont.pointSize * 2.4; font.weight: Font.DemiBold }
+                    }
+                    MinuteGraph {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        lines: 5
+                        thickness: 2.2
+                        line: page.look.line
+                        values: page.part.values ?? []
+                        peak: page.part.top ?? 100
+                        color: page.part.color ?? "gray"
+                        Accessible.role: Accessible.Graphic
+                        Accessible.name: page.look.t("Use over the last minute", "Uso nell'ultimo minuto")
+                        QQC2.Label { x: 6; y: 4; text: page.part.topText ?? ""; color: page.look.hint; font: Kirigami.Theme.smallFont }
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        QQC2.Label { Layout.fillWidth: true; text: page.look.t("60 seconds ago", "60 secondi fa"); color: page.look.hint; font: Kirigami.Theme.smallFont }
+                        QQC2.Label { text: page.look.t("now", "adesso"); color: page.look.hint; font: Kirigami.Theme.smallFont }
+                    }
+                }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.fillHeight: false
+                Layout.preferredHeight: 236
+                spacing: 14
+                Card {
+                    look: page.look
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    Layout.preferredWidth: 5
+                    ColumnLayout {
+                        anchors { fill: parent; leftMargin: 20; rightMargin: 20; topMargin: 14; bottomMargin: 14 }
+                        spacing: 6
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Kirigami.Heading { Layout.fillWidth: true; level: 3; text: page.look.t("Who uses the most", "Chi ne usa di più"); font.weight: Font.DemiBold; elide: Text.ElideRight }
+                            Kirigami.LinkButton { text: page.look.t("All processes", "Tutti i processi"); color: page.look.accentText; onClicked: page.allProcesses() }
+                        }
+                        Repeater {
+                            model: page.monitor.top.length
+                            User {
+                                required property int index
+                                data_: page.monitor.top[index] ?? {}
+                            }
+                        }
+                        User {
+                            visible: page.monitor.rest.text !== undefined
+                            data_: ({ name: page.look.t("The rest", "Il resto"), text: page.monitor.rest.text ?? "", share: page.monitor.rest.share ?? 0 })
+                            quiet: true
+                        }
+                        QQC2.Label {
+                            visible: page.monitor.rest.why !== undefined
+                            Layout.fillWidth: true
+                            Layout.topMargin: -4
+                            text: page.monitor.rest.why ?? ""
+                            color: page.look.hint
+                            font: Kirigami.Theme.smallFont
+                            wrapMode: Text.Wrap
+                            maximumLineCount: 2
+                            elide: Text.ElideRight
+                        }
+                        QQC2.Label {
+                            visible: page.monitor.top.length === 0 && page.monitor.rest.text === undefined
+                            Layout.fillWidth: true
+                            wrapMode: Text.Wrap
+                            color: page.look.hint
+                            readonly property bool told: (page.part.id !== "network" || page.monitor.available[3]) && (page.part.id !== "gpu" || page.monitor.available[4])
+                            text: page.monitor.totals[0] === "…" || !page.part.ready ? page.look.t("Measuring…", "Sto misurando…")
+                                : told ? page.look.t("Nobody right now.", "In questo momento nessuno.") : page.look.t("The system does not tell which app it is.", "Il sistema non dice quale app è.")
+                        }
+                        Item { Layout.fillHeight: true }
+                    }
+                }
+                Card {
+                    look: page.look
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    Layout.preferredWidth: 4
+                    ColumnLayout {
+                        anchors { fill: parent; leftMargin: 20; rightMargin: 20; topMargin: 14; bottomMargin: 14 }
+                        spacing: 10
+                        Kirigami.Heading { level: 3; text: page.look.t("In detail", "In dettaglio"); font.weight: Font.DemiBold }
+                        GridLayout {
+                            Layout.fillWidth: true
+                            columns: 2
+                            columnSpacing: 16
+                            rowSpacing: 12
+                            uniformCellWidths: true
+                            Repeater {
+                                model: (page.part.facts ?? []).length
+                                ColumnLayout {
+                                    id: fact
+                                    required property int index
+                                    readonly property var data_: (page.part.facts ?? [])[index] ?? {}
+                                    Layout.fillWidth: true
+                                    spacing: 0
+                                    QQC2.Label { Layout.fillWidth: true; text: fact.data_.name ?? ""; color: page.look.hint; font: Kirigami.Theme.smallFont; wrapMode: Text.Wrap; maximumLineCount: 2; elide: Text.ElideRight }
+                                    QQC2.Label { Layout.fillWidth: true; text: fact.data_.value ?? ""; font.weight: Font.DemiBold; font.pointSize: Kirigami.Theme.defaultFont.pointSize * (fact.width < 110 ? 1 : 1.15); elide: Text.ElideRight }
+                                }
+                            }
+                        }
+                        Item { Layout.fillHeight: true }
+                    }
+                }
+            }
+        }
+    }
+}

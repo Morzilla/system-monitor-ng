@@ -1,0 +1,45 @@
+# System Monitor NG
+
+What is using the computer, in plain words. A program of its own (`ng-system-monitor`), beside KDE's System Monitor,
+which it leaves as it is. It reads the figures with KDE's own library, libksysguard.
+
+## What it shows
+
+- **Processes**: the open apps, what runs in the background and the system, each app as one row that opens on its
+  processes. CPU, memory, disk, network and GPU, with a tint that grows with the use; the totals are above the columns.
+  "Details" lists every process instead. The order stands still while the pointer is on the list.
+- **The side panel**: the last minute of what is chosen, and three buttons. *Close* asks it to quit, *Slow down* gives it
+  a smaller share of the processor when others need it, *Force close* ends it at once, after asking.
+  The pieces of the system have no buttons, and the code behind them refuses too (`src/processcontrol.cpp`).
+- **Performance**: CPU, memory, each disk, network and GPU, with the last minute, who uses the most, and the details the
+  computer has sensors for.
+
+Keys: Ctrl+F searches (an app, a process or a PID), the arrows move in the list and open and close its rows, Ctrl+1 and
+Ctrl+2 change page.
+
+## What the figures mean
+
+- **CPU** is the share of the whole machine: 100% is every core busy.
+- **Memory** of an app is the sum of its processes' proportional share (PSS), where shared libraries are counted once.
+  For other users' processes, which cannot be read that way, it is the memory they share with nobody.
+- **n/a**: the system does not tell. It is never shown as zero. The disk use of other users' processes is one of these.
+- Which app has a window open comes from KWin, which tells it only to the installed desktop file.
+
+## Building
+
+```
+cmake -B build -DCMAKE_INSTALL_PREFIX=/opt/ng/system-monitor-ng
+cmake --build build
+sudo cmake --install build
+```
+
+It needs Qt 6.8, KDE Frameworks 6.20, libksysguard and KWayland; ksystemstats at run time.
+
+## Tests
+
+`ctest --test-dir build` runs the checks of the grouping and of the process control, on processes they start
+themselves. `autotests/hidden.sh` runs the window in a KWin nobody sees and takes its pictures.
+
+## License
+
+GPL-2.0-or-later (see `LICENSES/`).

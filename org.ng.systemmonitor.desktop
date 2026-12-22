@@ -1,0 +1,19 @@
+[Desktop Entry]
+Type=Application
+Name=System Monitor NG
+Name[it]=Monitor di sistema NG
+GenericName=System Monitor
+GenericName[it]=Monitor di sistema
+Comment=See what is using the computer, and close or slow it down
+Comment[it]=Vedi cosa sta usando il computer, e chiudilo o rallentalo
+Exec=ng-system-monitor
+Icon=utilities-system-monitor
+Categories=Qt;KDE;System;Monitor;
+Keywords=task;manager;process;cpu;memory;slow;
+Keywords[it]=gestione;attività;processi;cpu;memoria;lento;rallenta;bloccato;
+StartupNotify=true
+SingleMainWindow=true
+X-DBUS-StartupType=Unique
+X-DBUS-ServiceName=org.ng.systemmonitor
+# (KWin says which windows are open, and lets them be asked to close, only to the programs that declare this)
+X-KDE-Wayland-Interfaces=org_kde_plasma_window_management
