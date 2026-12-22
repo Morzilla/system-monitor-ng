@@ -75,6 +75,11 @@ public:
     Q_INVOKABLE QString keyAt(int row) const;
     Q_INVOKABLE QString ownerAt(int row) const;
 
+Q_SIGNALS:
+    // around each update, so that the view can stay where it is
+    void aboutToUpdate();
+    void updated();
+
 private:
     QList<Row> m_rows;
 };

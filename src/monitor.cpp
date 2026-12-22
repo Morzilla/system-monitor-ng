@@ -348,15 +348,28 @@ void Monitor::readProcesses(double elapsed)
         }
         ProcessFacts &facts = p.facts;
         facts.ppid = read(row, ParentColumn).toLongLong();
+        const bool look = p.age < 5 || (p.age + pid) % 30 == 0;
+        const bool kernel = facts.ppid == 2 || pid == 2;
+        QString cgroup;
+        if (look && !kernel) {
+            // (the source still has the ones that have just ended: with no unit any more they would look like
+            // commands of a session)
+            cgroup = Proc::cgroup(pid);
+            const auto now = Proc::stat(pid);
+            if (!now || now->state == 'Z' || now->startTime != startTime) {
+                present.remove(pid);
+                continue;
+            }
+        }
         // What a process is can still change in its first moments (it starts as a copy of its parent, runs another
         // program, is moved to its unit), and hardly ever after.
-        if (p.age < 5 || (p.age + pid) % 30 == 0) {
+        if (look) {
             facts.uid = read(row, UidColumn).toLongLong();
             facts.realUid = read(row, RealUidColumn).toLongLong();
             facts.name = Names::withoutArguments(read(row, NameColumn).toString());
             facts.command = read(row, CommandColumn).toString();
-            if (facts.ppid != 2 && pid != 2) {
-                facts.cgroup = Proc::cgroup(pid);
+            if (!kernel) {
+                facts.cgroup = cgroup;
                 facts.exe = facts.uid == m_me ? Proc::exe(pid) : QString();
                 p.readable = facts.uid == m_me && Proc::canReadIo(pid);
                 // (libksysguard keeps the first name it saw, which is the shell's when that became another program)
@@ -1351,7 +1364,7 @@ QStringList Monitor::totals() const
     const auto gpu = m_machine.gpu();
     const QString none = m_updates > 3 ? Format::unknown() : u"…"_s;
     return {
-        ready() ? Format::number(cpu, 0) + u'%' : u"…"_s,
+        ready() ? Format::number(std::min(cpu, 100.0), 0) + u'%' : u"…"_s,
         memory ? Format::number(*memory * 100, 0) + u'%' : none,
         disk ? Format::rate(*disk) : none,
         network ? Format::rate(*network) : none,

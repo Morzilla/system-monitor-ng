@@ -77,7 +77,10 @@ Item {
     // what is chosen stays in sight when the list becomes another one, and the keys go on from there
     readonly property bool detailed: monitor.detailed
     readonly property bool searching: monitor.query !== ""
-    onDetailedChanged: Qt.callLater(() => show(monitor.chosen))
+    onDetailedChanged: {
+        list.following = true;
+        Qt.callLater(() => show(monitor.chosen));
+    }
     onSearchingChanged: if (!searching) Qt.callLater(() => show(monitor.chosen))
 
     // the head of a column: its total, its name, and whether the list is in its order
@@ -155,7 +158,10 @@ Item {
         }
         QQC2.Label {
             anchors.fill: parent
+            anchors.leftMargin: 5
             anchors.rightMargin: 9
+            fontSizeMode: Text.HorizontalFit // ("≥ 53,8 MB/s" in a small window)
+            minimumPointSize: 6
             horizontalAlignment: Text.AlignRight
             verticalAlignment: Text.AlignVCenter
             text: figure.text
@@ -360,8 +366,41 @@ Item {
                     Accessible.role: Accessible.Table
                     Accessible.name: page.look.t("Processes", "Processi")
                     QQC2.ScrollBar.vertical: QQC2.ScrollBar {
+                        id: bar
+                        onPressedChanged: list.following = false
                         parent: list.parent
                         anchors { top: list.top; right: parent.right; rightMargin: 2; bottom: list.bottom }
+                    }
+
+                    // An update moves the rows, and the view would go with one of them: it stays where it is, or with
+                    // what is chosen until somebody scrolls.
+                    property bool following
+                    property real place
+                    onMovementStarted: following = false
+                    onCurrentIndexChanged: if (hover.hovered) following = false
+                    WheelHandler {
+                        blocking: false
+                        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                        onWheel: event => {
+                            list.following = false;
+                            event.accepted = false;
+                        }
+                    }
+                    Connections {
+                        target: page.monitor.rows
+                        function onAboutToUpdate() {
+                            list.place = list.contentY - list.originY;
+                        }
+                        function onUpdated() {
+                            if (list.moving || bar.pressed) {
+                                return;
+                            }
+                            list.forceLayout();
+                            list.contentY = list.originY + Math.max(0, Math.min(list.place, list.contentHeight - list.height));
+                            if (list.following) {
+                                list.positionViewAtIndex(page.monitor.rows.indexOf(page.monitor.chosen), ListView.Contain);
+                            }
+                        }
                     }
 
                     // While the pointer is over the rows, or a row is being reached with the keys, nothing moves.
@@ -374,6 +413,7 @@ Item {
                     Timer { id: keys; interval: 6000 }
 
                     function step() {
+                        following = false;
                         keys.restart();
                         positionViewAtIndex(currentIndex, ListView.Contain);
                         page.choose(currentIndex);
@@ -464,6 +504,10 @@ Item {
                         required property real networkHeat
                         required property string gpuText
                         required property real gpuHeat
+                        // (a row used again for another process can believe that the pointer is still on it)
+                        readonly property bool hovered: area.containsMouse && hover.hovered
+                        ListView.onPooled: area.hoverEnabled = false
+                        ListView.onReused: area.hoverEnabled = true
                         readonly property bool chosen: kind !== 0 && key === page.monitor.chosen
 
                         width: ListView.view.width
@@ -477,7 +521,7 @@ Item {
                         Rectangle {
                             anchors.fill: parent
                             radius: 10
-                            color: row.chosen ? page.look.chosen : area.containsMouse && row.kind !== 0 ? Qt.alpha(page.look.accent, 0.06) : "transparent"
+                            color: row.chosen ? page.look.chosen : row.hovered && row.kind !== 0 ? Qt.alpha(page.look.accent, 0.06) : "transparent"
                             border.width: list.activeFocus && row.ListView.isCurrentItem ? 2 : 0
                             border.color: page.look.ring
                         }
@@ -571,7 +615,7 @@ Item {
                         }
                         QQC2.ToolTip.text: row.name + (row.note ? " – " + row.note : "")
                         QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
-                        QQC2.ToolTip.visible: area.containsMouse && area.mouseX < figures.x && (nameLabel.truncated || noteLabel.truncated || (!noteLabel.visible && row.note !== ""))
+                        QQC2.ToolTip.visible: row.hovered && area.mouseX < figures.x && (nameLabel.truncated || noteLabel.truncated || (!noteLabel.visible && row.note !== ""))
                         Row {
                             id: figures
                             anchors { right: parent.right; top: parent.top; bottom: parent.bottom }

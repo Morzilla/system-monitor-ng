@@ -82,6 +82,7 @@ QHash<int, QByteArray> RowModel::roleNames() const
 
 void RowModel::setRows(const QList<Row> &rows)
 {
+    Q_EMIT aboutToUpdate();
     QSet<QString> wanted;
     wanted.reserve(rows.size());
     for (const Row &row : rows) {
@@ -133,6 +134,7 @@ void RowModel::setRows(const QList<Row> &rows)
             Q_EMIT dataChanged(index(int(i)), index(int(i)));
         }
     }
+    Q_EMIT updated();
 }
 
 int RowModel::indexOf(const QString &key) const
