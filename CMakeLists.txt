@@ -21,6 +21,10 @@ find_package(KSysGuard REQUIRED)
 # which app has a window open (KWin tells it to the programs whose desktop file asks for it)
 find_package(KWayland REQUIRED)
 
+# the names of the computer's parts
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(UDEV REQUIRED IMPORTED_TARGET libudev)
+
 add_subdirectory(src)
 
 if(BUILD_TESTING)

@@ -4,10 +4,14 @@
 */
 #include "monitor.h"
 
+#include "export.h"
 #include "format.h"
+
+#include <KUser>
 
 #include <processcore/process_controller.h>
 
+#include <QBuffer>
 #include <QClipboard>
 #include <QCollator>
 #include <QCoreApplication>
@@ -17,6 +21,8 @@
 #include <QEvent>
 #include <QFile>
 #include <QGuiApplication>
+#include <QImage>
+#include <QPainter>
 #include <QThread>
 #include <QUrl>
 
@@ -791,17 +797,30 @@ QStringList Monitor::arrange(const QString &scope, QList<Item> items, bool still
     return order;
 }
 
+bool Monitor::found(const Process &p, const QString &query) const
+{
+    bool isNumber = false;
+    query.toLongLong(&isNumber);
+    if (isNumber) {
+        return QString::number(p.facts.pid).startsWith(query);
+    }
+    const auto matches = [&query](const QString &text) {
+        return text.contains(query, Qt::CaseInsensitive);
+    };
+    return matches(p.facts.name) || matches(p.name) || matches(m_apps.value(p.app).info.name);
+}
+
 void Monitor::buildRows(bool still)
 {
     QList<Row> rows;
     const QString query = m_query.trimmed();
     bool isNumber = false;
-    const qint64 number = query.toLongLong(&isNumber);
+    query.toLongLong(&isNumber);
     const auto matches = [&query](const QString &text) {
         return text.contains(query, Qt::CaseInsensitive);
     };
     const auto processMatches = [&](const Process &p) {
-        return isNumber ? QString::number(p.facts.pid).startsWith(query) || p.facts.pid == number : matches(p.facts.name) || matches(p.name);
+        return isNumber ? QString::number(p.facts.pid).startsWith(query) : matches(p.facts.name) || matches(p.name);
     };
     // puts back the row of something that has ended, dimmed
     const auto ended = [this](const QString &key) {
@@ -821,7 +840,7 @@ void Monitor::buildRows(bool still)
         QSet<QString> alive;
         for (const Process &p : std::as_const(m_processes)) {
             alive.insert(p.key);
-            if (query.isEmpty() || processMatches(p) || (!isNumber && matches(m_apps.value(p.app).info.name))) {
+            if (query.isEmpty() || found(p, query)) {
                 items.append({p.key, p.facts.name, p.figures});
                 byKey.insert(p.key, &p);
             }
@@ -1935,10 +1954,80 @@ void Monitor::showProgram() const
 {
     const QVariantMap about = details();
     if (about.value(u"programShown"_s).toBool()) {
-        QDBusMessage call = QDBusMessage::createMethodCall(u"org.freedesktop.FileManager1"_s, u"/org/freedesktop/FileManager1"_s, u"org.freedesktop.FileManager1"_s, u"ShowItems"_s);
-        call << QStringList{QUrl::fromLocalFile(about.value(u"program"_s).toString()).toString(QUrl::FullyEncoded)} << QString();
-        QDBusConnection::sessionBus().asyncCall(call);
+        showInFolder(QUrl::fromLocalFile(about.value(u"program"_s).toString()));
     }
+}
+
+void Monitor::showInFolder(const QUrl &file) const
+{
+    QDBusMessage call = QDBusMessage::createMethodCall(u"org.freedesktop.FileManager1"_s, u"/org/freedesktop/FileManager1"_s, u"org.freedesktop.FileManager1"_s, u"ShowItems"_s);
+    call << QStringList{file.toString(QUrl::FullyEncoded)} << QString();
+    QDBusConnection::sessionBus().asyncCall(call);
+}
+
+void Monitor::takeList()
+{
+    const QString query = m_query.trimmed();
+    QList<Item> items;
+    QHash<QString, const Process *> byKey;
+    for (const Process &p : std::as_const(m_processes)) {
+        if (query.isEmpty() || found(p, query)) {
+            items.append({p.key, p.facts.name, p.figures});
+            byKey.insert(p.key, &p);
+        }
+    }
+    const QString scope = u"saved"_s;
+    const QStringList order = arrange(scope, items, false, {});
+    m_order.remove(scope);
+
+    QList<QStringList> lines{{t("App", "App"), t("Process", "Processo"), u"PID"_s, t("User", "Utente"), u"CPU %"_s, t("Memory MB", "Memoria MB"), t("Disk MB/s", "Disco MB/s"), t("Network MB/s", "Rete MB/s"), u"GPU %"_s, t("Program", "Programma")}};
+    QHash<qint64, QString> users;
+    for (const QString &key : order) {
+        const Process &p = *byKey.value(key);
+        // (not its command line: there may be a password in it)
+        QStringList line{m_apps.value(p.app).info.name, p.facts.name, QString::number(p.facts.pid)};
+        if (!users.contains(p.facts.uid)) {
+            const QString name = KUser(K_UID(p.facts.uid)).loginName();
+            users.insert(p.facts.uid, name.isEmpty() ? QString::number(p.facts.uid) : name);
+        }
+        line.append(users.value(p.facts.uid));
+        for (int i = 0; i < FigureCount; ++i) {
+            const bool known = columnKnown(i) && p.figures.known[i] && (i == Memory ? m_memoryKnown : ready());
+            const double value = p.figures.value[i];
+            line.append(known ? Format::number(i == Cpu || i == Gpu ? value : value / Format::MiB, i == Disk || i == Network ? 2 : 1) : QString());
+        }
+        line.append(p.facts.exe);
+        lines.append(line);
+    }
+    m_taken = Export::table(lines, QLocale());
+}
+
+void Monitor::takePicture(const QVariant &image, const QColor &ground)
+{
+    m_taken.clear();
+    const auto page = image.value<QImage>();
+    if (page.isNull()) {
+        return;
+    }
+    QImage whole(page.size(), QImage::Format_RGB32);
+    whole.fill(ground);
+    QPainter painter(&whole);
+    painter.drawImage(QRect({}, page.size()), page);
+    painter.end();
+    QBuffer buffer(&m_taken);
+    buffer.open(QIODevice::WriteOnly);
+    whole.save(&buffer, "PNG");
+}
+
+QString Monitor::save(const QUrl &file)
+{
+    if (!file.isLocalFile()) {
+        return t("Choose a folder of this computer.", "Scegli una cartella di questo computer.");
+    }
+    if (m_taken.isEmpty()) {
+        return t("There is nothing to save.", "Non c'è niente da salvare.");
+    }
+    return Export::write(file.toLocalFile(), std::exchange(m_taken, {}));
 }
 
 // Linux lets anyone lower a priority, but raise it again only with the administrator's password: Plasma's helper asks

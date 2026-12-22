@@ -4,7 +4,7 @@
 */
 // sysmondrive OUTDIR WxH ACTION…: the program's window, driven with real mouse and key events. Only for a hidden
 // compositor: see hidden.sh.
-//   rclick:TEXT (the first of that name, in the list)  click:TEXT  dclick:TEXT  hover:TEXT  away  key:NAME  type:TEXT  wait:MS  shot:NAME  texts  rows[:MOST]  sh:COMMAND  load:MS (own CPU)  minimize  restore
+//   rclick:TEXT (the first of that name, in the list)  click:TEXT  dclick:TEXT  hover:TEXT  away  key:NAME  type:TEXT  wait:MS  shot:NAME  save:FILE.csv|png  texts  rows[:MOST]  sh:COMMAND  load:MS (own CPU)  minimize  restore
 #include "admin.h"
 #include "monitor.h"
 #include "procinfo.h"
@@ -159,6 +159,17 @@ int main(int argc, char **argv)
         } else if (action == "shot"_L1) {
             QTest::qWait(200);
             window->grabWindow().save(arguments[1] + u'/' + value + u".png"_s);
+        } else if (action == "save"_L1) { // (what the dialog would do, without the dialog)
+            const QString path = arguments[1] + u'/' + value;
+            if (value.endsWith(".png"_L1)) {
+                auto *page = window->findChild<QQuickItem *>(u"performancePage"_s);
+                QMetaObject::invokeMethod(page, "takePicture", Q_ARG(QVariant, QVariant()));
+                QTest::qWait(700);
+            } else {
+                monitor->takeList();
+            }
+            QMetaObject::invokeMethod(window, "save", Q_ARG(QVariant, QUrl::fromLocalFile(path)));
+            QTest::qWait(500);
         } else if (action == "texts"_L1) {
             texts(window->contentItem(), out);
         } else if (action == "rows"_L1) {

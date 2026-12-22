@@ -5,6 +5,7 @@
 // The computer as a whole: one card for each part, and the chosen one in large with who uses it most and its
 // details.
 
+import QtCore
 import QtQuick
 import QtQuick.Controls as QQC2
 import QtQuick.Layouts
@@ -12,18 +13,39 @@ import org.kde.kirigami as Kirigami
 
 Item {
     id: page
+    objectName: "performancePage"
 
     required property Monitor monitor
     required property Look look
     readonly property Machine machine: monitor.machine
     readonly property var part: machine.current
     readonly property bool byCore: part.id === "cpu" && machine.byCore
+    readonly property bool byThread: machine.byThread && machine.twoThreads !== ""
 
     // (told apart also by who does not see colours well: the second line has dashes, the saving cores an E)
     readonly property color secondThread: look.dark ? "#e08bc4" : "#a8437f"
     readonly property color savingCore: look.dark ? "#43b195" : "#23806a"
 
     signal allProcesses
+    signal save(url file)
+
+    // the page as it is now, before the dialog: then, one chooses where
+    function takePicture(done) {
+        page.grabToImage(result => {
+            monitor.takePicture(result.image, look.base);
+            done?.();
+        }, Qt.size(Math.round(width * Screen.devicePixelRatio), Math.round(height * Screen.devicePixelRatio)));
+    }
+    SaveDialog {
+        id: saveDialog
+        monitor: page.monitor
+        look: page.look
+        kind: page.look.t("Performance", "Prestazioni")
+        suffix: "png"
+        currentFolder: StandardPaths.writableLocation(StandardPaths.PicturesLocation)
+        nameFilters: [page.look.t("Picture (*.png)", "Immagine (*.png)")]
+        onChosen: file => page.save(file)
+    }
 
     // what a line of the cores' graphs is
     component Mark: RowLayout {
@@ -119,13 +141,22 @@ Item {
             Layout.maximumWidth: 252
             Layout.alignment: Qt.AlignTop
             spacing: 9
-            Kirigami.Heading {
-                text: page.look.t("Performance", "Prestazioni")
-                level: 1
-                font.weight: Font.DemiBold
+            RowLayout {
+                Layout.fillWidth: true
                 // (as high as the first row of the other page, so that it stays where it is)
                 Layout.preferredHeight: 36
-                verticalAlignment: Text.AlignVCenter
+                Kirigami.Heading {
+                    Layout.fillWidth: true
+                    text: page.look.t("Performance", "Prestazioni")
+                    level: 1
+                    font.weight: Font.DemiBold
+                }
+                IconButton {
+                    look: page.look
+                    text: page.look.t("Save a picture of the graphs…", "Salva un'immagine dei grafici…")
+                    source: "camera-photo-symbolic"
+                    onClicked: page.takePicture(() => saveDialog.ask())
+                }
             }
             QQC2.Label {
                 visible: page.machine.cards.length === 0
@@ -142,7 +173,9 @@ Item {
                     readonly property var data_: page.machine.cards[index] ?? {}
                     readonly property bool current: page.machine.chosen === data_.id
                     Layout.fillWidth: true
-                    implicitHeight: 82
+                    implicitHeight: data_.hardware ? 90 : 82
+                    topPadding: 5
+                    bottomPadding: 5
                     leftPadding: 13
                     rightPadding: 13
                     hoverEnabled: true
@@ -150,6 +183,10 @@ Item {
                     Accessible.role: Accessible.RadioButton
                     Accessible.checked: current
                     Accessible.name: (data_.name ?? "") + " " + (data_.now ?? "")
+                    Accessible.description: data_.hardwareFull ?? ""
+                    QQC2.ToolTip.text: data_.hardwareFull ?? ""
+                    QQC2.ToolTip.visible: hovered && (data_.hardwareFull ?? "") !== ""
+                    QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
                     background: Rectangle {
                         radius: 14
                         color: card.current ? page.look.chosen : page.look.card
@@ -178,6 +215,7 @@ Item {
                             Layout.fillWidth: true
                             spacing: 0
                             QQC2.Label { Layout.fillWidth: true; text: card.data_.name ?? ""; font.weight: Font.DemiBold; elide: Text.ElideRight }
+                            QQC2.Label { Layout.fillWidth: true; visible: text !== ""; text: card.data_.hardware ?? ""; textFormat: Text.PlainText; color: page.look.hint; font: Kirigami.Theme.smallFont; elide: Text.ElideRight }
                             QQC2.Label { Layout.fillWidth: true; text: card.data_.now ?? ""; font.weight: Font.DemiBold; font.pointSize: Kirigami.Theme.defaultFont.pointSize * 1.2; elide: Text.ElideRight }
                             QQC2.Label { Layout.fillWidth: true; text: card.data_.sub ?? ""; color: page.look.hint; font: Kirigami.Theme.smallFont; elide: Text.ElideRight }
                         }
@@ -215,7 +253,8 @@ Item {
                                 anchors.centerIn: parent
                                 spacing: 2
                                 Segment { look: page.look; text: page.look.t("Whole", "Totale"); on: !page.machine.byCore; onClicked: page.machine.byCore = false }
-                                Segment { look: page.look; text: page.look.t("By core", "Per core"); on: page.machine.byCore; onClicked: page.machine.byCore = true }
+                                Segment { look: page.look; text: page.look.t("By core", "Per core"); on: page.machine.byCore && !page.byThread; onClicked: { page.machine.byThread = false; page.machine.byCore = true } }
+                                Segment { visible: page.machine.twoThreads !== ""; look: page.look; text: page.look.t("By thread", "Per thread"); on: page.machine.byCore && page.byThread; onClicked: { page.machine.byThread = true; page.machine.byCore = true } }
                             }
                         }
                         QQC2.Label { Layout.alignment: Qt.AlignBaseline; text: page.part.now ?? ""; font.pointSize: Kirigami.Theme.defaultFont.pointSize * 2.4; font.weight: Font.DemiBold }
@@ -262,13 +301,19 @@ Item {
                                     required property int index
                                     readonly property var data_: page.machine.cores[index] ?? {}
                                     readonly property var threads: data_.threads ?? []
+                                    readonly property int thread: data_.thread ?? 0 // (0: all of them here)
+                                    readonly property string label: {
+                                        const name = data_.name ?? "";
+                                        const short = name.replace("Core ", "");
+                                        return width < 150 ? (thread > 0 ? short + " · " + thread : short) : thread > 0 ? name + ", thread " + thread : name;
+                                    }
                                     Layout.fillWidth: true
                                     Layout.fillHeight: true
                                     radius: 9
                                     color: "transparent"
                                     border.color: page.look.line
                                     Accessible.role: Accessible.Graphic
-                                    Accessible.name: (data_.name ?? "") + " " + threads.map(thread => thread.now).join(", ")
+                                    Accessible.name: (data_.name ?? "") + (thread > 0 ? ", thread " + thread : "") + " " + threads.map(thread => thread.now).join(", ")
                                     Repeater {
                                         // (the second one last, over the first)
                                         model: coreCell.threads.length
@@ -278,12 +323,12 @@ Item {
                                             lines: 0
                                             thickness: 1.7
                                             values: coreCell.threads[index]?.values ?? []
-                                            color: index > 0 ? page.secondThread : coreCell.data_.saving ? page.savingCore : page.part.color ?? "gray"
+                                            color: index > 0 || coreCell.thread > 1 ? page.secondThread : coreCell.data_.saving ? page.savingCore : page.part.color ?? "gray"
                                             filled: index === 0
                                             dashed: index > 0
                                         }
                                     }
-                                    QQC2.Label { id: coreName; x: 9; y: 4; text: (coreCell.data_.name ?? "").replace("Core ", coreCell.width < 150 ? "" : "Core "); color: page.look.hint; font: Kirigami.Theme.smallFont }
+                                    QQC2.Label { id: coreName; x: 9; y: 4; text: coreCell.label; color: page.look.hint; font: Kirigami.Theme.smallFont }
                                     QQC2.Label {
                                         anchors { right: parent.right; rightMargin: 9; top: parent.top; topMargin: 4 }
                                         text: coreCell.threads.map(thread => thread.now).join(" · ")
@@ -331,7 +376,7 @@ Item {
                         Mark {
                             visible: page.byCore && page.machine.twoThreads !== ""
                             color: page.secondThread
-                            dashed: true
+                            dashed: !page.byThread
                             text: page.look.t("2nd thread (%1)", "2° thread (%1)").arg(page.machine.twoThreads)
                         }
                         Item { Layout.fillWidth: true }

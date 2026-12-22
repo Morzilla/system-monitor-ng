@@ -4,15 +4,17 @@
 # what the tests use too: no window in it
 add_library(sysmoncore STATIC
     admin.cpp admin.h
+    export.cpp export.h
     format.cpp format.h
     gpuuse.cpp gpuuse.h
     grouping.cpp grouping.h
+    hardware.cpp hardware.h
     names.cpp names.h
     processcontrol.cpp processcontrol.h
     procinfo.cpp procinfo.h
 )
 target_include_directories(sysmoncore PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(sysmoncore PUBLIC Qt6::Core Qt6::DBus KF6::CoreAddons KF6::Service)
+target_link_libraries(sysmoncore PUBLIC Qt6::Core Qt6::DBus KF6::CoreAddons KF6::Service PRIVATE PkgConfig::UDEV)
 
 # what acts on the system's own processes, as root: started with pkexec, see helper.cpp
 set(SYSMON_HELPER "${KDE_INSTALL_FULL_LIBEXECDIR}/ng-system-monitor-helper")
@@ -32,6 +34,8 @@ set(pages
     ui/ProcessesPage.qml
     ui/PerformancePage.qml
     ui/Segment.qml
+    ui/IconButton.qml
+    ui/SaveDialog.qml
     ui/SidePanel.qml
     ui/CoresDialog.qml
     ui/ProcessMenu.qml

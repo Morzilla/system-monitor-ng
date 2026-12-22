@@ -91,6 +91,13 @@ QString shortCpu(QString name)
     return name.remove(extra).simplified();
 }
 
+// without what the rest of it says already
+QString briefCpu(QString name)
+{
+    static const QRegularExpression extra(u"\\b(AMD|Intel)\\b|\\b\\d+th Gen\\b"_s);
+    return name.remove(extra).simplified();
+}
+
 QString shortGpu(const QString &name)
 {
     // "Renoir [Radeon Vega Series / Radeon Vega Mobile Series]": the name it is sold with, the first of them
@@ -159,7 +166,11 @@ Machine::Machine(QObject *parent)
         }
         m_coreUse.append(use);
     }
+    card(u"cpu"_s)->hardware = {.brief = briefCpu(m_cpuModel), .full = m_cpuModel};
+    card(u"memory"_s)->hardware = Hardware::memory();
+    card(u"disk"_s)->hardware = Hardware::disk();
     m_byCore = KSharedConfig::openConfig()->group(u"Performance"_s).readEntry("ByCore", false);
+    m_byThread = KSharedConfig::openConfig()->group(u"Performance"_s).readEntry("ByThread", false);
     m_signature = networkSignature();
     look();
 }
@@ -216,6 +227,19 @@ void Machine::sensorsFound(const QStringList &ids)
             m_wifi = device;
         }
     }
+    // the one in use: the Wi-Fi, or else the first with a cable in it
+    QString inUse = m_wifi.section(u'/', 1);
+    for (const QString &id : std::as_const(m_downloads)) {
+        const QString device = id.section(u'/', 1, 1);
+        QFile state(net + u'/' + device + u"/operstate"_s);
+        if (inUse.isEmpty() && state.open(QIODevice::ReadOnly) && state.readAll().trimmed() == "up") {
+            inUse = device;
+        }
+    }
+    if (inUse.isEmpty() && !m_downloads.isEmpty()) {
+        inUse = m_downloads.constFirst().section(u'/', 1, 1);
+    }
+    m_networkCard = inUse.isEmpty() ? Hardware::Name() : Hardware::network(inUse);
     m_gpu.clear();
     m_diskHeat.clear();
     for (const QString &id : ids) {
@@ -434,6 +458,7 @@ void Machine::updateCards()
     const double up = sum(m_uploads).value_or(0) / Format::MiB;
     c = show(u"network"_s, network, Format::speed(network.value_or(0)), u"↓ %1 · ↑ %2"_s.arg(Format::number(down, 1), Format::number(up, 1)));
     c->name = m_wifi.isEmpty() ? t("Network", "Rete") : u"Wi‑Fi"_s;
+    c->hardware = m_networkCard;
     c->model = m_wifi.isEmpty() ? t("by cable", "via cavo") : text(m_wifi + u"/network"_s);
 
     // (rates have no natural top: the next round number over the highest of the last minute, 1 MB/s at least)
@@ -449,6 +474,7 @@ void Machine::updateCards()
     const auto video = value(m_gpu + u"/usedVram"_s);
     c = show(u"gpu"_s, gpu, Format::number(gpu.value_or(0), 0) + u'%', video ? t("%1 used", "%1 usati").arg(Format::size(*video)) : QString());
     c->model = shortGpu(text(m_gpu + u"/name"_s));
+    c->hardware = {.brief = c->model, .full = text(m_gpu + u"/name"_s)};
 }
 
 QVariantList Machine::facts(const QString &id) const
@@ -544,6 +570,8 @@ QVariantList Machine::cards() const
                                     {u"name"_s, c.name},
                                     {u"now"_s, c.now},
                                     {u"sub"_s, c.sub},
+                                    {u"hardware"_s, c.hardware.brief},
+                                    {u"hardwareFull"_s, c.hardware.full},
                                     {u"color"_s, c.color},
                                     {u"values"_s, QVariant::fromValue(c.history.values())},
                                     {u"top"_s, c.top}});
@@ -620,6 +648,20 @@ void Machine::setByCore(bool byCore)
     }
 }
 
+bool Machine::byThread() const
+{
+    return m_byThread;
+}
+
+void Machine::setByThread(bool byThread)
+{
+    if (m_byThread != byThread) {
+        m_byThread = byThread;
+        KSharedConfig::openConfig()->group(u"Performance"_s).writeEntry("ByThread", byThread);
+        Q_EMIT updated();
+    }
+}
+
 QString Machine::twoThreads() const
 {
     const bool two = std::any_of(m_coreUse.cbegin(), m_coreUse.cend(), [](const CoreUse &core) {
@@ -645,7 +687,13 @@ QVariantList Machine::cores() const
             const Thread &thread = m_cpuThreads[i];
             threads.append(QVariantMap{{u"now"_s, thread.ready ? thread.now : u"…"_s}, {u"value"_s, thread.value}, {u"values"_s, QVariant::fromValue(thread.history.values())}});
         }
-        list.append(QVariantMap{{u"name"_s, core.name}, {u"saving"_s, core.saving}, {u"threads"_s, threads}});
+        if (m_byThread && threads.size() > 1) {
+            for (int i = 0; i < threads.size(); ++i) {
+                list.append(QVariantMap{{u"name"_s, core.name}, {u"saving"_s, core.saving}, {u"thread"_s, i + 1}, {u"threads"_s, QVariantList{threads[i]}}});
+            }
+        } else {
+            list.append(QVariantMap{{u"name"_s, core.name}, {u"saving"_s, core.saving}, {u"thread"_s, 0}, {u"threads"_s, threads}});
+        }
     }
     return list;
 }

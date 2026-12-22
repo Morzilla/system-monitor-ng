@@ -5,6 +5,7 @@
 // What is running: one row for each app, in three groups, with what it uses of the computer. The colour of a figure
 // says how much it is, so that the heavy ones are found at a glance.
 
+import QtCore
 import QtQuick
 import QtQuick.Controls as QQC2
 import QtQuick.Layouts
@@ -51,6 +52,17 @@ Item {
         menu.expanded = item.expanded;
         menu.key = item.key;
         menu.popup(item, x, y);
+    }
+    signal save(url file)
+    SaveDialog {
+        id: saveDialog
+        monitor: page.monitor
+        look: page.look
+        kind: page.look.t("Processes", "Processi")
+        suffix: "csv"
+        currentFolder: StandardPaths.writableLocation(StandardPaths.DocumentsLocation)
+        nameFilters: [page.look.t("Table (*.csv)", "Tabella (*.csv)")]
+        onChosen: file => page.save(file)
     }
     ProcessMenu {
         id: menu
@@ -227,34 +239,21 @@ Item {
                     Segment { look: page.look; text: page.look.t("Details", "Dettagli"); on: page.monitor.detailed; onClicked: page.monitor.detailed = true }
                 }
             }
-            QQC2.AbstractButton {
-                id: fold
+            IconButton {
+                look: page.look
+                text: page.monitor.query === "" ? page.look.t("Save the list of the processes…", "Salva la lista dei processi…") : page.look.t("Save the processes found…", "Salva i processi trovati…")
+                source: "document-save-symbolic"
+                onClicked: {
+                    page.monitor.takeList();
+                    saveDialog.ask();
+                }
+            }
+            IconButton {
                 visible: page.narrow
-                implicitWidth: 34
-                implicitHeight: 34
-                hoverEnabled: true
+                look: page.look
                 text: page.folded ? page.look.t("Show the panel of the chosen app", "Mostra il pannello dell'app scelta") : page.look.t("Hide the panel, to see all the columns", "Nascondi il pannello, per vedere tutte le colonne")
-                Accessible.name: text
-                QQC2.ToolTip.text: text
-                QQC2.ToolTip.visible: hovered
-                QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+                source: page.folded ? "sidebar-expand-right-symbolic" : "sidebar-collapse-right-symbolic"
                 onClicked: page.folded = !page.folded
-                background: Rectangle {
-                    radius: 12
-                    color: fold.hovered ? page.look.control : page.look.line
-                    border.width: fold.visualFocus ? 2 : 0
-                    border.color: page.look.ring
-                }
-                contentItem: Item {
-                    Kirigami.Icon {
-                        anchors.centerIn: parent
-                        width: 16
-                        height: 16
-                        source: page.folded ? "sidebar-expand-right-symbolic" : "sidebar-collapse-right-symbolic"
-                        isMask: true
-                        color: page.look.text
-                    }
-                }
             }
         }
 

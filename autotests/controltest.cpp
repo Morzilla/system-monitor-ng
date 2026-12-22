@@ -5,6 +5,8 @@
 // Closing and slowing down, on processes this test starts itself: copies of this same program that only wait. The
 // message to systemd goes to a stand-in on a bus of the test's own.
 #include "admin.h"
+#include "export.h"
+#include "hardware.h"
 #include "processcontrol.h"
 
 #include <QCoreApplication>
@@ -363,6 +365,38 @@ private Q_SLOTS:
         Proc::setDevicesFolder(folder.path());
         QCOMPARE(names(), u"P1:2 P2:2 P3:2 P4:2 E1:1 E2:1 E3:1 E4:1"_s);
         QVERIFY(Proc::cores().constLast().saving);
+    }
+    void theMemoryModules()
+    {
+        QHash<QString, QString> board{{u"MEMORY_DEVICE_0_SIZE"_s, u"17179869184"_s},
+                                      {u"MEMORY_DEVICE_0_TYPE"_s, u"DDR4"_s},
+                                      {u"MEMORY_DEVICE_0_SPEED_MTS"_s, u"3200"_s},
+                                      {u"MEMORY_DEVICE_0_CONFIGURED_SPEED_MTS"_s, u"2667"_s},
+                                      {u"MEMORY_DEVICE_0_MANUFACTURER"_s, u"Unknown"_s},
+                                      {u"MEMORY_DEVICE_2_SIZE"_s, u"17179869184"_s},
+                                      {u"MEMORY_DEVICE_2_TYPE"_s, u"DDR4"_s},
+                                      {u"MEMORY_DEVICE_2_MANUFACTURER"_s, u"Hynix"_s},
+                                      {u"MEMORY_DEVICE_2_SPEED_MTS"_s, u"2933"_s}};
+        QCOMPARE(Hardware::memory(board).brief, u"DDR4-2667, 2 × 16 GB"_s);
+        QCOMPARE(Hardware::memory(board).full, u"DDR4-2667\n16 GB\n16 GB Hynix"_s);
+        board[u"MEMORY_DEVICE_2_SIZE"_s] = u"8589934592"_s;
+        QCOMPARE(Hardware::memory(board).brief, u"DDR4-2667, 16 + 8 GB"_s);
+        QVERIFY(Hardware::memory({{u"MEMORY_DEVICE_0_SIZE"_s, u"17179869184"_s}, {u"MEMORY_DEVICE_0_TYPE"_s, u"RAM"_s}}).brief.isEmpty());
+        QVERIFY(Hardware::memory(QHash<QString, QString>()).brief.isEmpty());
+    }
+    void theNetworkCard()
+    {
+        QCOMPARE(Hardware::shortNetwork(u"RTL8852AE 802.11ax PCIe Wireless Network Adapter"_s), u"RTL8852AE 802.11ax"_s);
+        QCOMPARE(Hardware::shortNetwork(u"RTL8111/8168/8211/8411 PCI Express Gigabit Ethernet Controller"_s), u"RTL8111/8168/8211/8411"_s);
+        QCOMPARE(Hardware::shortNetwork(u"Wi-Fi 6 AX200"_s), u"Wi-Fi 6 AX200"_s);
+        QCOMPARE(Hardware::shortNetwork(u"Ethernet Controller I225-V"_s), u"Ethernet Controller I225-V"_s);
+    }
+    void theTable()
+    {
+        const QList<QStringList> lines{{u"a;b"_s, u"say \"hi\""_s, u"1,5"_s}, {u"=1+1"_s, u"-bash"_s, QString()}};
+        QCOMPARE(Export::table(lines, QLocale(QLocale::Italian, QLocale::Italy)), QByteArray("\xEF\xBB\xBF\"a;b\";\"say \"\"hi\"\"\";1,5\r\n'=1+1;'-bash;\r\n"));
+        QCOMPARE(Export::table(lines, QLocale::c()), QByteArray("\xEF\xBB\xBF" "a;b,\"say \"\"hi\"\"\",\"1,5\"\r\n'=1+1,'-bash,\r\n"));
+        QVERIFY(!Export::write(u"/nowhere/at/all.csv"_s, "x").isEmpty());
     }
     void coresOfAProcess()
     {

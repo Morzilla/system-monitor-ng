@@ -31,6 +31,7 @@ BuildRequires:  cmake(KF6Service)
 BuildRequires:  cmake(KF6WindowSystem)
 BuildRequires:  cmake(KSysGuard)
 BuildRequires:  cmake(KWayland)
+BuildRequires:  pkgconfig(libudev)
 # (used at run time: the pages' controls, and the service that has the machine's sensors)
 Requires:       kf6-kirigami
 Requires:       ksystemstats
@@ -48,6 +49,7 @@ installed beside KDE's System Monitor without replacing it.
   protected, and only the administrator can manage them, one at a time.
 - Which cores an app may use.
 - The machine's performance over the last minute, and who uses the most.
+- The list saved as a table, and the graphs as a picture.
 
 %prep
 %autosetup -n system-monitor-ng-%{commit}

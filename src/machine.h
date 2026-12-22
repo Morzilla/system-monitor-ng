@@ -6,6 +6,8 @@
 // Plasma (ksystemstats). Only what a sensor really gives is shown: a card or a detail without one is left out.
 #pragma once
 
+#include "hardware.h"
+
 #include <QList>
 #include <QObject>
 #include <QVariant>
@@ -52,7 +54,10 @@ class Machine : public QObject
     Q_PROPERTY(bool silent READ silent NOTIFY updated)
     /** the processor's graph, one for each of its cores instead of one for all */
     Q_PROPERTY(bool byCore READ byCore WRITE setByCore NOTIFY updated)
-    /** each core: {name, saving, threads: [{now, value, values}]}; the big ones first, where there are two kinds */
+    /** and there a graph for each thread, instead of a core's two in one */
+    Q_PROPERTY(bool byThread READ byThread WRITE setByThread NOTIFY updated)
+    /** each graph: {name, saving, thread, threads: [{now, value, values}]}; the big cores first, where there are two
+        kinds. "thread" is 1 or 2 where a core's threads have a graph each, or else 0 */
     Q_PROPERTY(QVariantList cores READ cores NOTIFY updated)
     /** what the makers call a core doing two things at a time: "Hyper-Threading", "SMT", or empty if it does not */
     Q_PROPERTY(QString twoThreads READ twoThreads CONSTANT)
@@ -76,6 +81,8 @@ public:
     bool silent() const;
     bool byCore() const;
     void setByCore(bool byCore);
+    bool byThread() const;
+    void setByThread(bool byThread);
     QVariantList cores() const;
     QString twoThreads() const;
     bool twoKinds() const;
@@ -102,6 +109,7 @@ private:
         QString name{};
         QString title{};
         QString model{};
+        Hardware::Name hardware{};
         QString color{};
         QString now{};
         QString sub{};
@@ -144,6 +152,8 @@ private:
     QList<CoreUse> m_coreUse;
     bool m_intel = false;
     bool m_byCore = false;
+    bool m_byThread = false;
+    Hardware::Name m_networkCard;
     QStringList m_diskReads, m_diskWrites, m_downloads, m_uploads, m_received, m_sent;
     QString m_wifi; // the wireless device's sensors, if there is one
     QString m_diskHeat;

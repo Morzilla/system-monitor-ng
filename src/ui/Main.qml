@@ -31,6 +31,17 @@ Kirigami.AbstractApplicationWindow {
         onReveal: root.page = "processes"
     }
 
+    // to the file that was chosen, and says how it went
+    function save(file) {
+        const wrong = monitor.save(file);
+        const name = decodeURIComponent(file.toString().split("/").pop());
+        if (wrong === "") {
+            showPassiveNotification(look.t("Saved: %1", "Salvato: %1").arg(name), 6000, look.t("Show", "Mostra"), () => monitor.showInFolder(file));
+        } else {
+            showPassiveNotification(look.t("Not saved. %1", "Non salvato. %1").arg(wrong), 9000);
+        }
+    }
+
     Shortcut { sequences: [StandardKey.Quit]; onActivated: Qt.quit() }
     Shortcut { sequence: "Ctrl+1"; onActivated: root.page = "processes" }
     Shortcut { sequence: "Ctrl+2"; onActivated: root.page = "performance" }
@@ -132,6 +143,7 @@ Kirigami.AbstractApplicationWindow {
             Layout.fillHeight: true
             monitor: monitor
             look: look
+            onSave: file => root.save(file)
         }
         PerformancePage {
             visible: root.page === "performance"
@@ -140,6 +152,7 @@ Kirigami.AbstractApplicationWindow {
             monitor: monitor
             look: look
             onAllProcesses: root.page = "processes"
+            onSave: file => root.save(file)
         }
     }
 }

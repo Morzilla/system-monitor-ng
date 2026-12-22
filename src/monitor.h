@@ -17,12 +17,14 @@
 
 #include <processcore/process_data_model.h>
 
+#include <QColor>
 #include <QElapsedTimer>
 #include <QObject>
 #include <QPointer>
 #include <QSet>
 #include <QThreadPool>
 #include <QTimer>
+#include <QUrl>
 #include <QVariant>
 #include <QWindow>
 #include <qqmlintegration.h>
@@ -121,6 +123,14 @@ public:
     Q_INVOKABLE void copyPids() const;
     /** its program's file, in the file manager */
     Q_INVOKABLE void showProgram() const;
+
+    /** the processes of this moment, the ones searched for if there is a search, as a table: kept to be saved */
+    Q_INVOKABLE void takeList();
+    /** the same with a picture, that has no ground of its own */
+    Q_INVOKABLE void takePicture(const QVariant &image, const QColor &ground);
+    /** what was taken last; "" when it is saved, or why it is not */
+    Q_INVOKABLE QString save(const QUrl &file);
+    Q_INVOKABLE void showInFolder(const QUrl &file) const;
 
 Q_SIGNALS:
     void viewChanged();
@@ -224,6 +234,8 @@ private:
     /** below it a figure is shown as a dash */
     static double least(int figure);
     void buildRows(bool still = true);
+    /** in the list of all the processes, also by its app's name */
+    bool found(const Process &p, const QString &query) const;
     QStringList arrange(const QString &scope, QList<Item> items, bool still, const QSet<QString> &alive);
     void fill(Row &row, const Figures &figures) const;
     QString figureText(int figure, const Figures &figures) const;
@@ -300,4 +312,5 @@ private:
     Limited m_limited;
     bool m_slowing = false; // systemd has not answered yet
     QElapsedTimer m_uptime;
+    QByteArray m_taken;
 };
