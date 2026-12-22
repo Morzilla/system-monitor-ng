@@ -93,6 +93,11 @@ qint64 Proc::startTime(qint64 pid)
     return now ? now->startTime : 0;
 }
 
+QString Proc::name(qint64 pid)
+{
+    return QString::fromUtf8(readFile(pid, "comm").trimmed());
+}
+
 QString Proc::cgroup(qint64 pid)
 {
     // ("0::/user.slice/…": the only line there is with cgroups v2)

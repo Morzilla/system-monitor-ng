@@ -276,20 +276,24 @@ Card {
         padding: 20
         modal: true
         dim: true
+        QQC2.Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, panel.look.dark ? 0.45 : 0.22) }
         focus: true
         onOpened: cancel.forceActiveFocus(Qt.TabFocusReason) // (not the button that loses the work)
         onClosed: {
             panel.monitor.forgetForceClose();
-            if (forceButton.visible) {
-                forceButton.forceActiveFocus(Qt.PopupFocusReason);
-            } else {
-                panel.done();
-            }
+            // (after the popup has put the focus where it thinks it was)
+            Qt.callLater(() => {
+                if (forceButton.visible) {
+                    forceButton.forceActiveFocus(Qt.TabFocusReason);
+                } else {
+                    panel.done();
+                }
+            });
         }
         background: Rectangle {
             radius: 16
             color: Qt.alpha(panel.look.base, panel.look.dark ? 0.93 : 0.90)
-            border.color: panel.look.cardEdge
+            border.color: panel.look.dark ? panel.look.cardEdge : panel.look.line
         }
         contentItem: ColumnLayout {
             spacing: 10

@@ -40,6 +40,8 @@ std::optional<ProcessStat> stat(qint64 pid);
 std::optional<ProcessFacts> read(qint64 pid);
 /** 0 when there is no such process */
 qint64 startTime(qint64 pid);
+/** at most 15 letters of it: the kernel keeps no more */
+QString name(qint64 pid);
 QString cgroup(qint64 pid);
 QString exe(qint64 pid);
 /** PSS in bytes, -1 when it cannot be read (a process of someone else) */

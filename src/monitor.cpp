@@ -336,6 +336,10 @@ void Monitor::readProcesses(double elapsed)
                 facts.cgroup = Proc::cgroup(pid);
                 facts.exe = facts.uid == m_me ? Proc::exe(pid) : QString();
                 p.readable = facts.uid == m_me && Proc::canReadIo(pid);
+                // (libksysguard keeps the first name it saw, which is the shell's when that became another program)
+                if (const QString now = Proc::name(pid); !now.isEmpty() && !facts.name.startsWith(now) && !now.startsWith(facts.name)) {
+                    facts.name = now;
+                }
             }
             p.name = Names::process(facts.name, facts.command);
         }
@@ -356,18 +360,19 @@ void Monitor::readProcesses(double elapsed)
 
         p.ownMemory = read(row, OwnMemoryColumn).toLongLong() * 1024;
 
+        // (the network's helper cannot be read because of its permission, but it is this program's own, and only listens)
+        p.told = p.readable;
+        if (facts.ppid == self && facts.name.startsWith("ksgrd_network"_L1)) {
+            helper = p.told = true;
+        }
         // The disk, network and GPU figures of what is not one's own cannot be read: unknown, not zero.
         p.figures.value[Disk] = read(row, ReadColumn).toDouble() + read(row, WriteColumn).toDouble();
-        p.figures.known[Disk] = p.readable;
+        p.figures.known[Disk] = p.told;
         p.figures.value[Network] = read(row, ReceivedColumn).toDouble() + read(row, SentColumn).toDouble();
         // (a program opens the graphics card when it starts, or hardly ever)
         const bool search = p.age < 4 || (p.age + pid) % 12 == 0;
         p.figures.value[Gpu] = std::max(read(row, GpuColumn).toDouble(), p.readable ? m_gpuUse.read(pid, startTime, search) : 0);
         gpuSeen = gpuSeen || p.figures.value[Gpu] > 0 || read(row, GpuMemoryColumn).toDouble() > 0;
-        if (facts.ppid == self && facts.name.startsWith("ksgrd_network"_L1)) {
-            // (it cannot be read because of its permission, but it is this program's own, and only listens)
-            helper = p.readable = true;
-        }
     }
     m_processes.removeIf([&present](const auto &item) {
         return !present.contains(item.key());
@@ -379,8 +384,8 @@ void Monitor::readProcesses(double elapsed)
     m_gpuUse.end();
     m_gpuKnown = m_gpuKnown || gpuSeen || m_gpuUse.known();
     for (Process &p : m_processes) {
-        p.figures.known[Network] = m_networkKnown && p.readable;
-        p.figures.known[Gpu] = m_gpuKnown && p.readable;
+        p.figures.known[Network] = m_networkKnown && p.told;
+        p.figures.known[Gpu] = m_gpuKnown && p.told;
     }
 }
 
@@ -1253,7 +1258,7 @@ QVariantList Monitor::top() const
 QVariantMap Monitor::rest() const
 {
     const int figure = partIndex(m_machine.chosen());
-    if (figure < 0 || !ready() || m_rest[figure] <= 0) {
+    if (figure < 0 || !ready()) {
         return {};
     }
     double most = m_rest[figure];
@@ -1261,6 +1266,12 @@ QVariantMap Monitor::rest() const
         if (app.figures.known[figure]) {
             most = std::max(most, app.figures.value[figure]);
         }
+    }
+    if (const auto whole = m_machine.network(); figure == Network && whole && most > *whole * 1.3 && most > fullRest[Network]) {
+        return {{u"why"_s, t("With it the traffic between programs, that never leaves the computer.", "Compreso il traffico fra i programmi, che non esce dal computer.")}};
+    }
+    if (m_rest[figure] <= 0) {
+        return {};
     }
     QString why;
     switch (figure) {

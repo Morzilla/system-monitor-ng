@@ -135,6 +135,7 @@ private:
         int pssAge = 0;
         int age = 0; // updates since it was first seen
         bool readable = false;
+        bool told = false; // its disk, network and GPU figures are what they seem
         QString app;
         History cpu;
         History memory;

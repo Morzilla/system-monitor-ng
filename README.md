@@ -9,9 +9,10 @@ which it leaves as it is. It reads the figures with KDE's own library, libksysgu
   processes. CPU, memory, disk, network and GPU, with a tint that grows with the use; the totals are above the columns.
   "Details" lists every process instead. The order stands still while the pointer is on the list.
 - **The side panel**: the last minute of what is chosen, and three buttons. *Close* asks it to quit, *Slow down* gives it
-  a smaller share of the processor when others need it, *Force close* ends it at once, after asking.
+  a smaller share of the processor when others need it (what shares its systemd unit with other programs can only be
+  given a lower priority, and the panel says so), *Force close* ends it at once, after asking.
   The pieces of the system have no buttons, and the code behind them refuses too (`src/processcontrol.cpp`).
-- **Performance**: CPU, memory, each disk, network and GPU, with the last minute, who uses the most, and the details the
+- **Performance**: CPU, memory, disk, network and GPU, with the last minute, who uses the most, and the details the
   computer has sensors for.
 
 Keys: Ctrl+F searches (an app, a process or a PID), the arrows move in the list and open and close its rows, Ctrl+1 and
@@ -19,10 +20,17 @@ Ctrl+2 change page.
 
 ## What the figures mean
 
-- **CPU** is the share of the whole machine: 100% is every core busy.
+- **CPU** is the share of the whole machine: 100% is every core busy. Commands that begin and end between two looks have
+  a row of their own, "Short commands", when they add up to something.
 - **Memory** of an app is the sum of its processes' proportional share (PSS), where shared libraries are counted once.
   For other users' processes, which cannot be read that way, it is the memory they share with nobody.
 - **n/a**: the system does not tell. It is never shown as zero. The disk use of other users' processes is one of these.
+  **≥** is the part that is known, when some process of the app does not tell. On the Performance page what no app
+  answers for is "The rest".
+- **Disk** of an app is what it asked for, the total what the disks are doing; **Network** of an app includes the traffic
+  inside the computer, the total does not.
+- **GPU** of an app is read from the kernel's DRM drivers (`src/gpuuse.cpp`), or from libksysguard with NVIDIA's.
+- While the window is minimised nothing is measured, and the last minute starts again after.
 - Which app has a window open comes from KWin, which tells it only to the installed desktop file.
 
 ## Building

@@ -142,6 +142,7 @@ private Q_SLOTS:
         QVERIFY(facts);
         QCOMPARE(facts->ppid, QCoreApplication::applicationPid());
         QCOMPARE(facts->name, u"odd) (name"_s);
+        QCOMPARE(Proc::name(child->id.pid), u"odd) (name"_s);
         QCOMPARE(facts->uid, qint64(getuid()));
         QCOMPARE(facts->startTime, child->id.startTime);
         QVERIFY(facts->startTime > 0);

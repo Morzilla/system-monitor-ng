@@ -27,7 +27,11 @@ config = {k: v for k, v in config.items() if not k.startswith(("[Colors:", "[Col
 config.update({k: v for k, v in colours.items() if k.startswith(("[Colors:", "[ColorEffects:", "[WM]"))})
 open(sys.argv[2], "w", encoding="utf-8").write("\n".join(k + "\n" + "".join(v) for k, v in config.items()))
 X
-[ -n "$ICONS" ] && sed -i "s/^Theme=.*/Theme=$ICONS/" "$HOME/.config/kdeglobals"
+if [ -n "$ICONS" ]; then
+    # (the file may have none, when the theme comes from the look and feel)
+    grep -q '^\[Icons\]' "$HOME/.config/kdeglobals" || printf '\n[Icons]\n' >> "$HOME/.config/kdeglobals"
+    sed -i "/^Theme=/d; s/^\[Icons\]$/[Icons]\nTheme=$ICONS/" "$HOME/.config/kdeglobals"
+fi
 export XDG_CONFIG_HOME=$HOME/.config XDG_CACHE_HOME=$HOME/.cache XDG_DATA_HOME=$HOME/.local/share XDG_STATE_HOME=$HOME/.local/state
 # (this window's own app, under the name of the program that runs here)
 mkdir -p "$XDG_DATA_HOME/applications"

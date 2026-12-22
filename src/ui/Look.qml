@@ -35,26 +35,27 @@ Item {
     readonly property color hint: {
         for (let part = 0.28; part > 0.02; part -= 0.03) {
             const mixed = Kirigami.ColorUtils.linearInterpolation(Kirigami.Theme.textColor, base, part);
-            if (contrast(mixed, worst) >= (dark ? 6.4 : 6.6)) {
+            if (contrast(mixed, worst) >= (dark ? 6.4 : 8.4)) {
                 return mixed;
             }
         }
         return Kirigami.Theme.textColor;
     }
-    readonly property color accent: Kirigami.Theme.highlightColor
+    // (some light schemes choose with a hue so pale that a line or a button in it could not be seen)
+    readonly property color accent: dark ? Kirigami.Theme.highlightColor : readable(Kirigami.Theme.highlightColor, base, 2.8)
     // the accent as a text: the same hue, lighter or darker until it can be read
-    readonly property color accentText: readable(accent, worst, dark ? 5.5 : 5.2)
+    readonly property color accentText: readable(accent, worst, dark ? 5.5 : 6.5)
     // the same for a line, that needs less
     readonly property color accentLine: dark ? readable(accent, base, 4) : accent
     // the ring of what has the keyboard, and the edge of what is chosen
     readonly property color ring: readable(accent, dark ? over(chosen, worst) : worst, 3.4)
     // the accent as the ground of the one main button, dark enough for its white text
     readonly property color main: {
-        let mixed = Qt.rgba(accent.r, accent.g, accent.b, 1);
-        for (let step = 0; step < 12 && contrast(mixed, Qt.rgba(1, 1, 1, 1)) < 5; ++step) {
-            mixed = Qt.darker(mixed, 1.08);
+        let found = Qt.rgba(accent.r, accent.g, accent.b, 1);
+        for (let light = accent.hslLightness; contrast(found, Qt.rgba(1, 1, 1, 1)) < 5 && light > 0.02; light -= 0.02) {
+            found = Qt.hsla(Math.max(0, accent.hslHue), accent.hslSaturation, light, 1);
         }
-        return mixed;
+        return found;
     }
     // the text of what is chosen, over the accent's tint: in the dark the accent on itself cannot be read
     readonly property color chosenText: dark ? text : accentText

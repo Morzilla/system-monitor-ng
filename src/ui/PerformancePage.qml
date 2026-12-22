@@ -282,7 +282,7 @@ Item {
                                     Layout.fillWidth: true
                                     spacing: 0
                                     QQC2.Label { Layout.fillWidth: true; text: fact.data_.name ?? ""; color: page.look.hint; font: Kirigami.Theme.smallFont; wrapMode: Text.Wrap; maximumLineCount: 2; elide: Text.ElideRight }
-                                    QQC2.Label { Layout.fillWidth: true; text: fact.data_.value ?? ""; font.weight: Font.DemiBold; font.pointSize: Kirigami.Theme.defaultFont.pointSize * (fact.width < 110 ? 1 : 1.15); elide: Text.ElideRight }
+                                    QQC2.Label { Layout.fillWidth: true; text: fact.data_.value ?? ""; font.weight: Font.DemiBold; font.pointSize: Kirigami.Theme.defaultFont.pointSize * (fact.width < 110 ? 1 : 1.15); wrapMode: Text.Wrap; maximumLineCount: 2; elide: Text.ElideRight }
                                 }
                             }
                         }

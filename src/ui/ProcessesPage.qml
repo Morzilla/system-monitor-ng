@@ -585,7 +585,7 @@ Item {
                 monitor: page.monitor
                 look: page.look
                 Layout.fillHeight: true
-                Layout.preferredWidth: page.narrow ? 226 : 262
+                Layout.preferredWidth: page.narrow ? 244 : 262
             }
         }
     }

@@ -484,7 +484,8 @@ QVariantList Machine::facts(const QString &id) const
         if (const auto sent = sum(m_sent)) {
             list.append(fact("Sent so far", "Inviati finora", size(*sent)));
         }
-        if (const auto strength = m_wifi.isEmpty() ? std::nullopt : value(m_wifi + u"/signal"_s)) {
+        // (0 is what it says until it has looked)
+        if (const auto strength = m_wifi.isEmpty() ? std::nullopt : value(m_wifi + u"/signal"_s); strength && *strength > 0) {
             list.append(fact("Wi‑Fi signal", "Segnale Wi‑Fi", Format::number(*strength, 0) + u'%'));
         }
     } else if (id == "gpu"_L1) {
