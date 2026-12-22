@@ -12,16 +12,20 @@ Item {
     id: graph
 
     property var values: []
+    property var under: [] // what this one stands on: it is coloured only from there up
     property real peak: 100 // the value at the upper edge
     property color color: "steelblue"
     property color line: "#30808080"
     property int lines: 3
+    property int columns: 0 // the parts the minute is divided into by upright lines
     property real thickness: 1.8
     property bool filled: true
     property bool dashed
     readonly property int length: 28 // (values in a minute, History::Length)
 
-    readonly property var points: {
+    readonly property var points: place(values)
+    readonly property var ground: under.length > 0 ? place(under.slice(-values.length)) : []
+    function place(values) {
         const list = [];
         const count = values.length;
         const inset = thickness / 2;
@@ -43,6 +47,16 @@ Item {
             color: graph.line
         }
     }
+    Repeater {
+        model: Math.max(0, graph.columns - 1)
+        Rectangle {
+            required property int index
+            width: 1
+            height: graph.height
+            x: Math.round((graph.width - 1) * (index + 1) / graph.columns)
+            color: graph.line
+        }
+    }
     Shape {
         anchors.fill: parent
         visible: graph.points.length > 1
@@ -52,7 +66,8 @@ Item {
             strokeWidth: -1
             fillColor: graph.filled ? Qt.alpha(graph.color, 0.18) : "transparent"
             PathPolyline {
-                path: graph.points.length > 1 ? [Qt.point(graph.points[0].x, graph.height)].concat(graph.points, [Qt.point(graph.width, graph.height), Qt.point(graph.points[0].x, graph.height)]) : []
+                path: graph.ground.length > 1 && graph.points.length > 1 ? graph.points.concat(graph.ground.slice().reverse(), [graph.points[0]])
+                    : graph.points.length > 1 ? [Qt.point(graph.points[0].x, graph.height)].concat(graph.points, [Qt.point(graph.width, graph.height), Qt.point(graph.points[0].x, graph.height)]) : []
             }
         }
         ShapePath {

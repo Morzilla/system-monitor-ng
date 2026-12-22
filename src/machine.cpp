@@ -85,6 +85,17 @@ double roundUp(double value)
     return 10 * power;
 }
 
+// Rates have no natural top: the next round number over the highest of the last minute, 1 MB/s at least.
+double rateTop(double highest)
+{
+    return roundUp(std::max(1.0, highest / Format::MiB)) * Format::MiB;
+}
+
+QString rateText(double top)
+{
+    return Format::number(top / Format::MiB, 0) + u" MB/s"_s;
+}
+
 QString shortCpu(QString name)
 {
     static const QRegularExpression extra(u"\\((R|TM|tm)\\)|\\bCPU\\b|\\b\\d+-Core Processor\\b|\\bProcessor\\b|@.*$| with .*$"_s);
@@ -140,9 +151,9 @@ Machine::Machine(QObject *parent)
 
     m_cards = {
         {.id = u"cpu"_s, .name = u"CPU"_s, .title = t("Processor", "Processore"), .model = m_cpuModel, .color = u"#3d7ebf"_s, .topText = u"100%"_s},
-        {.id = u"memory"_s, .name = t("Memory", "Memoria"), .title = t("Memory", "Memoria"), .color = u"#7a5ac2"_s},
-        {.id = u"disk"_s, .name = t("Disk", "Disco"), .title = t("Disk", "Disco"), .color = u"#2f8f6a"_s, .top = 0},
-        {.id = u"network"_s, .name = t("Network", "Rete"), .title = t("Network", "Rete"), .color = u"#b5602a"_s, .top = 0},
+        {.id = u"memory"_s, .name = t("Memory", "Memoria"), .title = t("Memory", "Memoria"), .color = u"#7a5ac2"_s, .parts = {{.name = t("Programs", "Programmi")}, {.name = t("File cache", "Cache dei file")}}},
+        {.id = u"disk"_s, .name = t("Disk", "Disco"), .title = t("Disk", "Disco"), .color = u"#2f8f6a"_s, .top = 0, .parts = {{.name = t("Reading", "Lettura")}, {.name = t("Writing", "Scrittura")}}},
+        {.id = u"network"_s, .name = t("Network", "Rete"), .title = t("Network", "Rete"), .color = u"#b5602a"_s, .top = 0, .parts = {{.name = t("Receiving", "Ricezione")}, {.name = t("Sending", "Invio")}}},
         {.id = u"gpu"_s, .name = u"GPU"_s, .title = t("Graphics card", "Scheda grafica"), .color = u"#a8497e"_s, .topText = u"100%"_s},
     };
     m_chosen = u"cpu"_s;
@@ -171,6 +182,9 @@ Machine::Machine(QObject *parent)
     card(u"disk"_s)->hardware = Hardware::disk();
     m_byCore = KSharedConfig::openConfig()->group(u"Performance"_s).readEntry("ByCore", false);
     m_byThread = KSharedConfig::openConfig()->group(u"Performance"_s).readEntry("ByThread", false);
+    for (Card &c : m_cards) {
+        c.separate = KSharedConfig::openConfig()->group(u"Performance"_s).readEntry(u"Separate-"_s + c.id, true);
+    }
     m_signature = networkSignature();
     look();
 }
@@ -348,6 +362,20 @@ std::optional<double> Machine::memoryUsed() const
     return used && total > 0 ? std::optional(*used / total) : std::nullopt;
 }
 
+std::optional<double> Machine::memoryCache() const
+{
+    // (What is neither used nor free. The sensor of the cache also counts what programs share with each other, and
+    // the one of the free memory counts the cache as free: the kernel says it as it is.)
+    static const QRegularExpression line(u"^MemFree:\\s+(\\d+) kB"_s, QRegularExpression::MultilineOption);
+    const auto used = memoryUsed();
+    QFile info(u"/proc/meminfo"_s);
+    if (!used || !info.open(QIODevice::ReadOnly)) {
+        return std::nullopt;
+    }
+    const auto free = line.match(QString::fromLatin1(info.readAll()));
+    return free.hasMatch() ? std::optional(std::max(0.0, memoryTotal() * (1 - *used) - free.captured(1).toDouble() * 1024)) : std::nullopt;
+}
+
 double Machine::memoryTotal() const
 {
     return value(u"memory/physical/total"_s).value_or(0);
@@ -406,6 +434,9 @@ void Machine::updateCards()
         m_startAgain = false;
         for (Card &c : m_cards) {
             c.history = History();
+            for (auto &part : c.parts) {
+                part.history = History();
+            }
         }
         for (Thread &thread : m_cpuThreads) {
             thread.history = History();
@@ -432,6 +463,14 @@ void Machine::updateCards()
         return c;
     };
 
+    const auto part = [this](const QString &id, int which, const std::optional<double> &figure, const QString &now) {
+        Card::Part &p = card(id)->parts[which];
+        p.now = figure ? now : u"…"_s;
+        if (figure) {
+            p.history.add(*figure);
+        }
+    };
+
     const auto cpu = this->cpu();
     QStringList sub;
     if (const auto speed = value(u"cpu/all/averageFrequency"_s); speed && *speed > 0) {
@@ -447,13 +486,26 @@ void Machine::updateCards()
                    t("%1 of %2", "%1 di %2").arg(Format::number(memory.value_or(0) * memoryTotal() / Format::GiB, 1), Format::size(memoryTotal())));
     c->model = Format::size(memoryTotal());
     c->topText = c->model;
+    const auto cache = memoryCache();
+    if (memory && cache) { // (both or none: one is drawn over the other)
+        const double programs = *memory * memoryTotal();
+        part(u"memory"_s, 0, *memory * 100, Format::size(programs));
+        part(u"memory"_s, 1, (programs + *cache) / memoryTotal() * 100, Format::size(*cache));
+    }
 
     const auto disk = this->disk();
     const QStorageInfo root = QStorageInfo::root();
     c = show(u"disk"_s, disk, Format::speed(disk.value_or(0)), t("%1 used", "%1 occupati").arg(Format::size(double(root.bytesTotal() - root.bytesFree()))));
     c->model = t("%1 in all", "%1 in tutto").arg(Format::size(double(root.bytesTotal())));
 
+    const auto read = sum(m_diskReads);
+    const auto written = sum(m_diskWrites);
+    part(u"disk"_s, 0, read, Format::speed(read.value_or(0)));
+    part(u"disk"_s, 1, written, Format::speed(written.value_or(0)));
+
     const auto network = this->network();
+    part(u"network"_s, 0, sum(m_downloads), Format::speed(sum(m_downloads).value_or(0)));
+    part(u"network"_s, 1, sum(m_uploads), Format::speed(sum(m_uploads).value_or(0)));
     const double down = sum(m_downloads).value_or(0) / Format::MiB;
     const double up = sum(m_uploads).value_or(0) / Format::MiB;
     c = show(u"network"_s, network, Format::speed(network.value_or(0)), u"↓ %1 · ↑ %2"_s.arg(Format::number(down, 1), Format::number(up, 1)));
@@ -461,13 +513,11 @@ void Machine::updateCards()
     c->hardware = m_networkCard;
     c->model = m_wifi.isEmpty() ? t("by cable", "via cavo") : text(m_wifi + u"/network"_s);
 
-    // (rates have no natural top: the next round number over the highest of the last minute, 1 MB/s at least)
     for (const QString &id : {u"disk"_s, u"network"_s}) {
         Card *rate = card(id);
         const auto &values = rate->history.values();
-        const double highest = values.isEmpty() ? 0 : *std::max_element(values.cbegin(), values.cend());
-        rate->top = roundUp(std::max(1.0, highest / Format::MiB)) * Format::MiB;
-        rate->topText = Format::number(rate->top / Format::MiB, 0) + u" MB/s"_s;
+        rate->top = rateTop(values.isEmpty() ? 0 : *std::max_element(values.cbegin(), values.cend()));
+        rate->topText = rateText(rate->top);
     }
 
     const auto gpu = this->gpu();
@@ -509,7 +559,7 @@ QVariantList Machine::facts(const QString &id) const
         const double used = memoryUsed().value_or(0) * total;
         list.append(fact("In use", "In uso", size(used)));
         list.append(fact("Free for the apps", "Libera per le app", size(total - used)));
-        if (const auto cache = value(u"memory/physical/cache"_s)) {
+        if (const auto cache = memoryCache() ? memoryCache() : value(u"memory/physical/cache"_s)) {
             list.append(fact("File cache", "Cache dei file", size(*cache)));
         }
         const auto swap = value(u"memory/swap/total"_s);
@@ -584,15 +634,29 @@ QVariantMap Machine::current() const
 {
     for (const Card &c : m_cards) {
         if (c.id == m_chosen) {
+            const bool rates = c.id == "disk"_L1 || c.id == "network"_L1;
+            QVariantList lines;
+            double top = c.top;
+            if (!c.parts.isEmpty() && (!rates || c.separate)) {
+                double highest = 0;
+                for (const auto &part : c.parts) {
+                    const auto &values = part.history.values();
+                    highest = values.isEmpty() ? highest : std::max(highest, *std::max_element(values.cbegin(), values.cend()));
+                    lines.append(QVariantMap{{u"name"_s, part.name}, {u"now"_s, part.now}, {u"values"_s, QVariant::fromValue(values)}});
+                }
+                top = rates ? rateTop(highest) : top;
+            }
             return {{u"id"_s, c.id},
+                    {u"lines"_s, lines},
+                    {u"rates"_s, rates},
                     {u"ready"_s, c.ready},
                     {u"title"_s, c.title},
                     {u"model"_s, c.model},
                     {u"now"_s, c.now},
                     {u"color"_s, c.color},
                     {u"values"_s, QVariant::fromValue(c.history.values())},
-                    {u"top"_s, c.top},
-                    {u"topText"_s, c.topText},
+                    {u"top"_s, top},
+                    {u"topText"_s, rates ? rateText(top) : c.topText},
                     {u"facts"_s, facts(c.id)}};
         }
     }
@@ -644,6 +708,22 @@ void Machine::setByCore(bool byCore)
     if (m_byCore != byCore) {
         m_byCore = byCore;
         KSharedConfig::openConfig()->group(u"Performance"_s).writeEntry("ByCore", byCore);
+        Q_EMIT updated();
+    }
+}
+
+bool Machine::separate() const
+{
+    return std::any_of(m_cards.cbegin(), m_cards.cend(), [this](const Card &c) {
+        return c.id == m_chosen && c.separate;
+    });
+}
+
+void Machine::setSeparate(bool separate)
+{
+    if (Card *c = card(m_chosen); c && c->separate != separate) {
+        c->separate = separate;
+        KSharedConfig::openConfig()->group(u"Performance"_s).writeEntry(u"Separate-"_s + c->id, separate);
         Q_EMIT updated();
     }
 }

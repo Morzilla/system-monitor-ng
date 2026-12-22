@@ -63,6 +63,8 @@ class Machine : public QObject
     Q_PROPERTY(QString twoThreads READ twoThreads CONSTANT)
     /** there are big cores and saving ones */
     Q_PROPERTY(bool twoKinds READ twoKinds CONSTANT)
+    /** the chosen part's graph has a line for each way (reading and writing, receiving and sending), or one for both */
+    Q_PROPERTY(bool separate READ separate WRITE setSeparate NOTIFY updated)
     Q_PROPERTY(QString summary READ summary NOTIFY updated)
 
 public:
@@ -86,6 +88,8 @@ public:
     QVariantList cores() const;
     QString twoThreads() const;
     bool twoKinds() const;
+    bool separate() const;
+    void setSeparate(bool separate);
     QString summary() const;
 
     /** nobody is looking: the sensors are let go */
@@ -94,6 +98,8 @@ public:
     /** nothing when there is no sensor for it */
     std::optional<double> cpu() const; // percent
     std::optional<double> memoryUsed() const; // 0…1
+    /** the files kept in memory, that make room as soon as a program needs it; bytes */
+    std::optional<double> memoryCache() const;
     double memoryTotal() const;
     std::optional<double> disk() const; // bytes a second
     std::optional<double> network() const;
@@ -117,6 +123,14 @@ private:
         QString topText{};
         bool ready = false;
         History history{};
+        // what it is made of, where the graph can show it: two lines in one
+        struct Part {
+            QString name{};
+            QString now{};
+            History history{};
+        };
+        QList<Part> parts{};
+        bool separate = true;
     };
 
     struct Thread {

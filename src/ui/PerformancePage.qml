@@ -26,6 +26,14 @@ Item {
     readonly property color secondThread: look.dark ? "#e08bc4" : "#a8437f"
     readonly property color savingCore: look.dark ? "#43b195" : "#23806a"
 
+    // the second line of a graph that has two
+    readonly property color secondLine: ({
+            memory: look.dark ? "#3fb0a6" : "#1f8a80",
+            disk: look.dark ? "#e0a04a" : "#a86410",
+            network: look.dark ? "#6aa8e8" : "#2f6db5"
+        })[part.id] ?? secondThread
+    readonly property var lines: part.lines ?? []
+
     signal allProcesses
     signal save(url file)
 
@@ -257,6 +265,20 @@ Item {
                                 Segment { visible: page.machine.twoThreads !== ""; look: page.look; text: page.look.t("By thread", "Per thread"); on: page.machine.byCore && page.byThread; onClicked: { page.machine.byThread = true; page.machine.byCore = true } }
                             }
                         }
+                        Rectangle {
+                            visible: page.part.rates ?? false
+                            implicitWidth: rateWays.implicitWidth + 6
+                            implicitHeight: 34
+                            radius: 12
+                            color: page.look.line
+                            Row {
+                                id: rateWays
+                                anchors.centerIn: parent
+                                spacing: 2
+                                Segment { look: page.look; text: page.part.id === "network" ? page.look.t("In and out", "Ricezione e invio") : page.look.t("Reads and writes", "Letture e scritture"); on: page.machine.separate; onClicked: page.machine.separate = true }
+                                Segment { look: page.look; text: page.look.t("Total", "Totale"); on: !page.machine.separate; onClicked: page.machine.separate = false }
+                            }
+                        }
                         QQC2.Label { Layout.alignment: Qt.AlignBaseline; text: page.part.now ?? ""; font.pointSize: Kirigami.Theme.defaultFont.pointSize * 2.4; font.weight: Font.DemiBold }
                     }
                     // a graph for each of the processor's cores, with a line for each thing it can do at a time
@@ -320,7 +342,9 @@ Item {
                                         MinuteGraph {
                                             required property int index
                                             anchors { fill: parent; margins: 1; topMargin: coreName.height + 6 }
-                                            lines: 0
+                                            lines: index > 0 ? 0 : 3 // (one grid for the two threads)
+                                            columns: index > 0 ? 0 : 4
+                                            line: page.look.line
                                             thickness: 1.7
                                             values: coreCell.threads[index]?.values ?? []
                                             color: index > 0 || coreCell.thread > 1 ? page.secondThread : coreCell.data_.saving ? page.savingCore : page.part.color ?? "gray"
@@ -340,17 +364,31 @@ Item {
                         }
                     }
                     MinuteGraph {
+                        id: whole
                         visible: !page.byCore
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         lines: 5
+                        columns: 4
                         thickness: 2.2
                         line: page.look.line
-                        values: page.part.values ?? []
+                        values: (page.lines.length > 0 ? page.lines[0].values : page.part.values) ?? []
                         peak: page.part.top ?? 100
                         color: page.part.color ?? "gray"
                         Accessible.role: Accessible.Graphic
-                        Accessible.name: page.look.t("Use over the last minute", "Uso nell'ultimo minuto")
+                        Accessible.name: [page.look.t("Use over the last minute", "Uso nell'ultimo minuto")].concat(page.lines.map(line => line.name + " " + line.now)).join(", ")
+                        // The second one over it: of the memory on top of the first, as together they are what is not free.
+                        MinuteGraph {
+                            anchors.fill: parent
+                            visible: page.lines.length > 1
+                            lines: 0
+                            thickness: 2.2
+                            values: page.lines[1]?.values ?? []
+                            under: page.part.id === "memory" ? page.lines[0]?.values ?? [] : []
+                            peak: whole.peak
+                            color: page.secondLine
+                            dashed: true
+                        }
                         QQC2.Label { x: 6; y: 4; text: page.part.topText ?? ""; color: page.look.hint; font: Kirigami.Theme.smallFont }
                     }
                     RowLayout {
@@ -378,6 +416,15 @@ Item {
                             color: page.secondThread
                             dashed: !page.byThread
                             text: page.look.t("2nd thread (%1)", "2° thread (%1)").arg(page.machine.twoThreads)
+                        }
+                        Repeater {
+                            model: page.byCore ? 0 : page.lines.length
+                            Mark {
+                                required property int index
+                                color: index > 0 ? page.secondLine : page.part.color ?? "gray"
+                                dashed: index > 0
+                                text: (page.lines[index]?.name ?? "") + " " + (page.lines[index]?.now ?? "")
+                            }
                         }
                         Item { Layout.fillWidth: true }
                         QQC2.Label { text: page.look.t("now", "adesso"); color: page.look.hint; font: Kirigami.Theme.smallFont }
