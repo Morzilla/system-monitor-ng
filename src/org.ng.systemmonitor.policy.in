@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-FileCopyrightText: 2026 Morzilla -->
+<!-- SPDX-License-Identifier: CC0-1.0 -->
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN" "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>Desktop NG</vendor>
+  <vendor_url>https://github.com/Morzilla/system-monitor-ng</vendor_url>
+  <action id="org.ng.systemmonitor.manage">
+    <description>Manage the system's processes</description>
+    <description xml:lang="it">Gestire i processi di sistema</description>
+    <message>System Monitor NG needs the administrator's password to manage the system's processes</message>
+    <message xml:lang="it">Per gestire i processi di sistema, Monitor di sistema NG ha bisogno della password di amministratore</message>
+    <icon_name>utilities-system-monitor</icon_name>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">@SYSMON_HELPER@</annotate>
+  </action>
+</policyconfig>

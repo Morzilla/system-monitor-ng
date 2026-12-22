@@ -32,8 +32,16 @@ struct ProcessStat {
     qint64 startTime = 0;
 };
 
+/** one of the processor's cores, as the kernel numbers its threads ("CPUs") */
+struct Core {
+    QList<int> cpus;
+    bool saving = false; // one of the small ones, of a processor that has two kinds
+};
+
 namespace Proc
 {
+/** the cores that are on, in order; always the same ones after the first time */
+const QList<Core> &cores();
 /** every process there is */
 QList<qint64> all();
 std::optional<ProcessStat> stat(qint64 pid);

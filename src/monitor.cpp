@@ -8,11 +8,17 @@
 
 #include <processcore/process_controller.h>
 
+#include <QClipboard>
 #include <QCollator>
 #include <QCoreApplication>
-#include <QThread>
+#include <QDBusPendingCall>
+#include <QDBusConnection>
+#include <QDBusMessage>
 #include <QEvent>
 #include <QFile>
+#include <QGuiApplication>
+#include <QThread>
+#include <QUrl>
 
 #include <algorithm>
 #include <cmath>
@@ -161,6 +167,23 @@ Monitor::Monitor(QObject *parent)
         }
     });
     connect(&m_machine, &Machine::updated, this, &Monitor::topChanged);
+    connect(&m_admin, &Admin::stateChanged, this, [this] {
+        // (a question about a piece of the system has nobody left to do what it asks)
+        if (m_admin.state() == Admin::State::Off) {
+            if (m_asked.system) {
+                forgetForceClose();
+            }
+            if (m_coresAsked.system) {
+                forgetCores();
+            }
+        }
+        Q_EMIT adminChanged();
+        Q_EMIT chosenChanged();
+    });
+    connect(&m_admin, &Admin::failed, this, [this](bool refused) {
+        say(refused ? t("Without the password the pieces of the system stay as they are.", "Senza la password, i processi di sistema restano come sono.")
+                    : t("The administrator's password was not accepted, or it could not be asked for.", "La password di amministratore non è stata accettata, oppure non è stato possibile chiederla."));
+    });
     m_reader.setMaxThreadCount(1);
     refresh();
 }
@@ -979,6 +1002,8 @@ void Monitor::setDetailed(bool detailed)
     if (detailed) {
         if (const auto app = m_apps.constFind(m_chosen); app != m_apps.constEnd()) {
             m_chosen = m_processes.value(app->leader).key;
+        } else if (const auto part = kindPids(m_chosen); !part.isEmpty()) {
+            m_chosen = m_processes.value(part.constFirst()).key;
         }
     } else {
         const auto process = m_processes.constFind(m_chosen.section(u':', 1, 1).toLongLong());
@@ -1088,9 +1113,39 @@ void Monitor::setChosen(const QString &key)
 
 Monitor::Chosen Monitor::target() const
 {
+    return targetOf(m_chosen);
+}
+
+QList<qint64> Monitor::kindPids(const QString &key) const
+{
+    QList<qint64> pids;
+    for (const App &app : m_apps) {
+        // (the keys of buildRows; an app's own key can have a slash in it)
+        if (!key.startsWith(app.key + u'/')) {
+            continue;
+        }
+        const QStringView name = QStringView(key).mid(app.key.size() + 1);
+        for (const qint64 pid : app.pids) {
+            const QString own = m_processes.value(pid).name;
+            if (name == own || name == u"%1 %2"_s.arg(own).arg(pid)) {
+                pids.append(pid);
+            }
+        }
+        if (!pids.isEmpty()) {
+            break;
+        }
+    }
+    std::sort(pids.begin(), pids.end(), [this](qint64 a, qint64 b) {
+        return std::pair(m_processes.value(a).facts.startTime, a) < std::pair(m_processes.value(b).facts.startTime, b);
+    });
+    return pids;
+}
+
+Monitor::Chosen Monitor::targetOf(const QString &key) const
+{
     Chosen chosen;
-    chosen.key = m_chosen;
-    if (const auto app = m_apps.constFind(m_chosen); app != m_apps.constEnd()) {
+    chosen.key = key;
+    if (const auto app = m_apps.constFind(key); app != m_apps.constEnd()) {
         chosen.present = true;
         chosen.system = app->group == Group::System;
         chosen.mixed = app->key == "unit:terminal"_L1;
@@ -1099,7 +1154,20 @@ Monitor::Chosen Monitor::target() const
         for (const qint64 pid : app->pids) {
             chosen.processes.append({pid, m_processes.value(pid).facts.startTime});
         }
-    } else if (const auto p = m_processes.constFind(m_chosen.section(u':', 1, 1).toLongLong()); p != m_processes.constEnd() && p->key == m_chosen) {
+    } else if (const auto part = kindPids(key); !part.isEmpty()) {
+        chosen.present = true;
+        const App whole = m_apps.value(m_processes.value(part.constFirst()).app);
+        chosen.mixed = whole.key == "unit:terminal"_L1 && part.size() > 1;
+        for (const qint64 pid : part) {
+            const Process p = m_processes.value(pid);
+            chosen.system = chosen.system || Grouping::isProtected(p.facts, m_me);
+            chosen.processes.append({pid, p.facts.startTime});
+        }
+        if (part.size() == whole.pids.size()) {
+            chosen.units = whole.units;
+            chosen.ownUnits = whole.ownUnits;
+        }
+    } else if (const auto p = m_processes.constFind(key.section(u':', 1, 1).toLongLong()); p != m_processes.constEnd() && p->key == key) {
         chosen.present = true;
         chosen.system = Grouping::isProtected(p->facts, m_me);
         chosen.processes.append({p->facts.pid, p->facts.startTime});
@@ -1109,6 +1177,12 @@ Monitor::Chosen Monitor::target() const
             chosen.ownUnits = app->ownUnits;
         }
     }
+    // The administrator chooses among the pieces of the system one at a time: all the services together, as one of the
+    // rows has them, are the computer. The kernel's own threads and the first process are never touched.
+    chosen.byAdmin = chosen.system && m_admin.state() == Admin::State::On && (chosen.processes.size() == 1 || !m_apps.contains(key))
+        && std::none_of(chosen.processes.cbegin(), chosen.processes.cend(), [this](const ProcessId &process) {
+               return process.pid <= 1 || process.startTime <= 0 || m_processes.value(process.pid).app == "sys:kernel"_L1;
+           });
     return chosen;
 }
 
@@ -1118,12 +1192,20 @@ QVariantMap Monitor::details() const
     if (!chosen.present) {
         return {{u"present"_s, false}};
     }
-    QVariantMap map{{u"present"_s, true}, {u"system"_s, chosen.system}, {u"mixed"_s, chosen.mixed}};
+    QVariantMap map{{u"present"_s, true},
+                    {u"system"_s, chosen.system},
+                    {u"mixed"_s, chosen.mixed},
+                    {u"allowed"_s, chosen.allowed()},
+                    // (with the administrator's password: one of them can be chosen)
+                    {u"several"_s, chosen.system && !chosen.byAdmin && chosen.processes.size() > 1 && m_apps.contains(m_chosen) && m_chosen != "sys:kernel"_L1}};
     const Figures *figures = nullptr;
     const History *cpu = nullptr;
     const History *memory = nullptr;
     const Process *main = nullptr;
     qint64 start = 0;
+    Figures sum; // of a part of an app
+    History cpuSum;
+    History memorySum;
     if (const auto app = m_apps.constFind(m_chosen); app != m_apps.constEnd()) {
         main = &*m_processes.constFind(app->leader);
         figures = &app->figures;
@@ -1135,6 +1217,45 @@ QVariantMap Monitor::details() const
         map[u"icon"_s] = app->info.icon;
         map[u"count"_s] = QString::number(app->pids.size());
         map[u"open"_s] = app->group == Group::App;
+    } else if (chosen.processes.size() > 1 || m_chosen != m_processes.value(chosen.processes.constFirst().pid).key) {
+        main = &*m_processes.constFind(chosen.processes.constFirst().pid);
+        const App owner = m_apps.value(main->app);
+        for (const ProcessId &process : chosen.processes) {
+            sum.add(m_processes.value(process.pid).figures);
+        }
+        const auto together = [&](History Process::*which, History &into) {
+            QList<QList<double>> all;
+            qsizetype longest = 0;
+            for (const ProcessId &process : chosen.processes) {
+                all.append((m_processes.value(process.pid).*which).values());
+                longest = std::max(longest, all.constLast().size());
+            }
+            for (qsizetype back = longest; back > 0; --back) { // (they end together, now)
+                double value = 0;
+                for (const auto &one : std::as_const(all)) {
+                    value += back <= one.size() ? one[one.size() - back] : 0;
+                }
+                into.add(value);
+            }
+        };
+        together(&Process::cpu, cpuSum);
+        together(&Process::memory, memorySum);
+        figures = &sum;
+        cpu = &cpuSum;
+        memory = &memorySum;
+        start = main->facts.startTime;
+        map[u"name"_s] = main->name;
+        map[u"what"_s] = owner.info.name;
+        map[u"icon"_s] = owner.info.icon;
+        if (chosen.processes.size() == 1) {
+            map[u"pid"_s] = QString::number(main->facts.pid);
+        } else {
+            map[u"count"_s] = QString::number(chosen.processes.size());
+        }
+        const auto windows = m_windows.processes();
+        map[u"open"_s] = std::any_of(chosen.processes.cbegin(), chosen.processes.cend(), [&windows](const ProcessId &process) {
+            return windows.contains(process.pid);
+        });
     } else {
         main = &*m_processes.constFind(chosen.processes.constFirst().pid);
         const App owner = m_apps.value(main->app);
@@ -1162,11 +1283,38 @@ QVariantMap Monitor::details() const
     map[u"memoryValues"_s] = QVariant::fromValue(memory->values());
     map[u"memoryTop"_s] = std::max(Format::MiB, highest(*memory) * 1.4);
     map[u"since"_s] = Format::duration(Proc::uptime() - double(start) / Proc::ticksPerSecond());
-    const QString file = main->facts.exe;
+    QString file = main->facts.exe;
+    // (many programs are started by a script: the program is what the script has started, not the shell)
+    if (const auto app = m_apps.constFind(m_chosen); app != m_apps.constEnd() && Grouping::isInterpreter(file.section(u'/', -1))) {
+        qint64 most = -1;
+        for (const qint64 pid : app->pids) {
+            const Process p = m_processes.value(pid);
+            if (!p.facts.exe.isEmpty() && p.ownMemory > most && !Grouping::isInterpreter(p.facts.exe.section(u'/', -1))) {
+                most = p.ownMemory;
+                file = p.facts.exe;
+            }
+        }
+    }
     map[u"program"_s] = file.isEmpty() ? main->facts.name : file;
+    // (inside a Flatpak it is a place that does not exist outside)
+    map[u"programShown"_s] = file.startsWith(u'/') && QFile::exists(file);
+    if (const auto &cores = Proc::cores(); cores.size() > 1) {
+        const auto cpus = ProcessControl::cpus(chosen.processes);
+        const auto used = std::count_if(cores.cbegin(), cores.cend(), [&cpus](const Core &core) {
+            return std::any_of(core.cpus.cbegin(), core.cpus.cend(), [&cpus](int cpu) {
+                return cpus.contains(cpu);
+            });
+        });
+        map[u"canChooseCores"_s] = true;
+        if (used > 0 && used < cores.size()) {
+            map[u"cores"_s] = t("%1 of %2", "%1 di %2").arg(used).arg(cores.size());
+        }
+    }
     if (chosen.allowed()) {
-        map[u"slow"_s] = m_control.isSlow(chosen.processes, chosen.units);
+        map[u"slow"_s] = chosen.system ? m_admin.isSlow(chosen.processes) : m_control.isSlow(chosen.processes, chosen.units);
         map[u"slowing"_s] = m_slowing;
+    }
+    if (chosen.allowed() && !chosen.system) {
         // Some of it shares its unit with other programs, or all of it: slowing that down does less, and may be for good.
         const bool weak = std::any_of(chosen.processes.cbegin(), chosen.processes.cend(), [&](const ProcessId &process) {
             const QString path = Grouping::parseUnit(m_processes.value(process.pid).facts.cgroup).path;
@@ -1314,6 +1462,10 @@ void Monitor::close()
     if (!chosen.allowed()) {
         return;
     }
+    if (chosen.system) {
+        askSystem(chosen, true);
+        return;
+    }
     const QString name = details().value(u"name"_s).toString();
     QSet<qint64> pids;
     for (const ProcessId &process : chosen.processes) {
@@ -1348,13 +1500,48 @@ QVariantMap Monitor::asked() const
     if (m_asked.processes.isEmpty()) {
         return {};
     }
-    return {{u"name"_s, m_asked.name}, {u"count"_s, m_asked.processes.size()}};
+    return {{u"name"_s, m_asked.name}, {u"count"_s, m_asked.processes.size()}, {u"system"_s, m_asked.system}, {u"gentle"_s, m_asked.gentle}};
+}
+
+void Monitor::askSystem(const Chosen &chosen, bool gentle)
+{
+    m_asked = {.key = chosen.key, .name = details().value(u"name"_s).toString(), .processes = chosen.processes, .system = true, .gentle = gentle};
+    Q_EMIT askedChanged();
+}
+
+void Monitor::endSystem()
+{
+    const Asked asked = m_asked;
+    m_asked = {};
+    Q_EMIT askedChanged();
+    m_admin.signal(asked.processes, asked.gentle ? SIGTERM : SIGKILL, [this, asked](ProcessControl::Outcome outcome) {
+        switch (outcome) {
+        case ProcessControl::Outcome::Done:
+            m_closing = asked.processes;
+            m_closingName = asked.name;
+            m_closingWindow = false;
+            m_closingForced = !asked.gentle;
+            m_closingUnits.clear();
+            m_closingSince = m_uptime.elapsed();
+            say(asked.gentle ? t("Asked to close…", "Le ho chiesto di chiudersi…") : QString());
+            break;
+        case ProcessControl::Outcome::Gone:
+            say(t("%1 had already closed.", "%1: si era già chiusa.").arg(asked.name));
+            break;
+        default:
+            say(t("The system does not let you close it.", "Il sistema non permette di chiuderla."));
+        }
+    });
 }
 
 void Monitor::askForceClose()
 {
     const Chosen chosen = target();
     if (!chosen.allowed()) {
+        return;
+    }
+    if (chosen.system) {
+        askSystem(chosen, false);
         return;
     }
     m_asked = {.key = chosen.key, .name = details().value(u"name"_s).toString(), .processes = chosen.processes};
@@ -1384,6 +1571,13 @@ void Monitor::forgetForceClose()
 // again meanwhile it is another one, that nobody asked about.
 void Monitor::watchAsked()
 {
+    if (!m_coresAsked.processes.isEmpty() && std::none_of(m_coresAsked.processes.cbegin(), m_coresAsked.processes.cend(), [this](const ProcessId &process) {
+            const auto it = m_processes.constFind(process.pid);
+            return it != m_processes.constEnd() && it->facts.startTime == process.startTime;
+        })) {
+        say(t("%1 had already closed.", "%1: si era già chiusa.").arg(m_coresAsked.name));
+        forgetCores();
+    }
     if (m_asked.processes.isEmpty() || std::any_of(m_asked.processes.cbegin(), m_asked.processes.cend(), [this](const ProcessId &process) {
             const auto it = m_processes.constFind(process.pid);
             return it != m_processes.constEnd() && it->facts.startTime == process.startTime;
@@ -1397,6 +1591,10 @@ void Monitor::watchAsked()
 void Monitor::forceClose()
 {
     if (m_asked.processes.isEmpty()) {
+        return;
+    }
+    if (m_asked.system) {
+        endSystem();
         return;
     }
     const Asked asked = m_asked;
@@ -1480,6 +1678,20 @@ void Monitor::setSlow(bool slow)
     }
     m_slowing = true;
     const QString key = chosen.key;
+    if (chosen.system) {
+        m_admin.setSlow(chosen.processes, slow, [this, slow, key](ProcessControl::Outcome outcome) {
+            m_slowing = false;
+            if (m_chosen == key) {
+                say(outcome == ProcessControl::Outcome::Done ? (slow ? t("Slowed down, for as long as you are the administrator here.", "Rallentata, finché qui resti amministratore.")
+                                                                     : t("Back to its usual speed.", "È tornata alla velocità di sempre."))
+                        : outcome == ProcessControl::Outcome::Gone ? t("It had already closed.", "Si era già chiusa.")
+                                                                   : t("The system does not let you do it.", "Il sistema non lo permette."));
+            }
+            Q_EMIT chosenChanged();
+        });
+        Q_EMIT chosenChanged();
+        return;
+    }
     m_control.setSlow(chosen.processes, slow ? chosen.ownUnits : chosen.units, slow, [this, slow, key](const ProcessControl::Slowed &result) {
         m_slowing = false;
         // (the answer is about the app it was asked for, which may not be the one on the screen any more)
@@ -1519,6 +1731,133 @@ void Monitor::setSlow(bool slow)
         QTimer::singleShot(400, this, &Monitor::chosenChanged);
     });
     Q_EMIT chosenChanged();
+}
+
+QVariantMap Monitor::coresAsked() const
+{
+    if (m_coresAsked.processes.isEmpty()) {
+        return {};
+    }
+    const auto now = ProcessControl::cpus(m_coresAsked.processes);
+    QVariantList list;
+    const auto &cores = Proc::cores();
+    for (int i = 0; i < cores.size(); ++i) {
+        const auto used = std::count_if(cores[i].cpus.cbegin(), cores[i].cpus.cend(), [&now](int cpu) {
+            return now.contains(cpu);
+        });
+        list.append(QVariantMap{{u"name"_s, u"Core %1"_s.arg(i + 1)},
+                                {u"saving"_s, cores[i].saving},
+                                {u"cpus"_s, QVariant::fromValue(cores[i].cpus)},
+                                {u"state"_s, used == 0 ? 0 : used < cores[i].cpus.size() ? 1 : 2}});
+    }
+    return {{u"name"_s, m_coresAsked.name}, {u"now"_s, QVariant::fromValue(QList<int>(now.cbegin(), now.cend()))}, {u"cores"_s, list}};
+}
+
+void Monitor::askCores()
+{
+    const Chosen chosen = target();
+    if (!chosen.allowed() || Proc::cores().size() < 2) {
+        return;
+    }
+    m_coresAsked = {.key = chosen.key, .name = details().value(u"name"_s).toString(), .processes = chosen.processes, .system = chosen.system};
+    Q_EMIT coresAskedChanged();
+}
+
+void Monitor::forgetCores()
+{
+    if (!m_coresAsked.processes.isEmpty()) {
+        m_coresAsked = {};
+        Q_EMIT coresAskedChanged();
+    }
+}
+
+void Monitor::setCores(const QList<int> &cpus)
+{
+    if (m_coresAsked.processes.isEmpty()) {
+        return;
+    }
+    const Asked asked = m_coresAsked;
+    forgetCores();
+    // The ones it has started while the question was open are meant too; an app of the same name opened anew is not.
+    QList<ProcessId> processes = asked.processes;
+    const Chosen now = targetOf(asked.key);
+    if (now.allowed() && now.system == asked.system && std::any_of(now.processes.cbegin(), now.processes.cend(), [&asked](const ProcessId &process) {
+            return asked.processes.contains(process);
+        })) {
+        for (const ProcessId &process : now.processes) {
+            if (!processes.contains(process)) {
+                processes.append(process);
+            }
+        }
+    }
+    if (asked.system) {
+        m_admin.setCpus(processes, cpus, [this, asked, cpus](ProcessControl::Outcome outcome) {
+            toldCores(asked, cpus, outcome);
+        });
+        return;
+    }
+    toldCores(asked, cpus, ProcessControl::setCpus(processes, cpus));
+}
+
+void Monitor::toldCores(const Asked &asked, const QList<int> &cpus, ProcessControl::Outcome outcome)
+{
+    const auto &cores = Proc::cores();
+    const auto used = std::count_if(cores.cbegin(), cores.cend(), [&cpus](const Core &core) {
+        return std::any_of(core.cpus.cbegin(), core.cpus.cend(), [&cpus](int cpu) {
+            return cpus.contains(cpu);
+        });
+    });
+    switch (outcome) {
+    case ProcessControl::Outcome::Done:
+        say(used == cores.size() ? t("%1 can use every core again.", "%1: può usare di nuovo tutti i core.").arg(asked.name)
+                                 : t("%1 now uses %2 cores of %3, until it is closed.", "%1: ora usa %2 core su %3, finché non si chiude.").arg(asked.name).arg(used).arg(cores.size()));
+        break;
+    case ProcessControl::Outcome::Gone:
+        say(t("%1 had already closed.", "%1: si era già chiusa.").arg(asked.name));
+        break;
+    default:
+        say(t("The system does not let you do it for all of it.", "Il sistema non lo permette per tutti i suoi processi."));
+    }
+    Q_EMIT chosenChanged();
+}
+
+QString Monitor::admin() const
+{
+    if (!m_admin.available()) {
+        return {};
+    }
+    return m_admin.state() == Admin::State::On ? u"on"_s : m_admin.state() == Admin::State::Asking ? u"asking"_s : u"off"_s;
+}
+
+void Monitor::startAdmin()
+{
+    say({});
+    m_admin.start();
+}
+
+void Monitor::stopAdmin()
+{
+    m_admin.stop();
+}
+
+void Monitor::copyPids() const
+{
+    QStringList pids;
+    const auto processes = target().processes;
+    for (const ProcessId &process : processes) {
+        pids.append(QString::number(process.pid));
+    }
+    QGuiApplication::clipboard()->setText(pids.join(u' '));
+}
+
+void Monitor::showProgram() const
+{
+    const QVariantMap about = details();
+    if (about.value(u"programShown"_s).toBool()) {
+        QDBusMessage call = QDBusMessage::createMethodCall(u"org.freedesktop.FileManager1"_s, u"/org/freedesktop/FileManager1"_s, u"org.freedesktop.FileManager1"_s, u"ShowItems"_s);
+        call << QStringList{QUrl::fromLocalFile(about.value(u"program"_s).toString()).toString(QUrl::FullyEncoded)} << QString();
+        QDBusConnection::sessionBus().asyncCall(call);
+    }
 }
 
 // Linux lets anyone lower a priority, but raise it again only with the administrator's password: Plasma's helper asks

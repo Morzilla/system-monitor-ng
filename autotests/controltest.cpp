@@ -4,6 +4,7 @@
 */
 // Closing and slowing down, on processes this test starts itself: copies of this same program that only wait. The
 // message to systemd goes to a stand-in on a bus of the test's own.
+#include "admin.h"
 #include "processcontrol.h"
 
 #include <QCoreApplication>
@@ -324,6 +325,114 @@ private Q_SLOTS:
         QVERIFY(second->running());
     }
 
+    void coresOfAProcess()
+    {
+        const auto &cores = Proc::cores();
+        QVERIFY(!cores.isEmpty());
+        if (cores.size() < 2) {
+            QSKIP("one core");
+        }
+        const auto child = start(u"many"_s, u"--threads"_s);
+        const QSet<int> all = ProcessControl::cpus({child->id});
+        const QList<int> few = cores.constFirst().cpus;
+        QCOMPARE(ProcessControl::setCpus({child->id}, few), Outcome::Done);
+        QCOMPARE(ProcessControl::cpus({child->id}), QSet<int>(few.cbegin(), few.cend()));
+        const auto threads = Proc::threads(child->id.pid);
+        QVERIFY(threads.size() > 1);
+        for (const qint64 thread : threads) {
+            QCOMPARE(ProcessControl::cpus({{thread, 0}}), QSet<int>(few.cbegin(), few.cend()));
+        }
+        // and back, without a password
+        QCOMPARE(ProcessControl::setCpus({child->id}, QList<int>(all.cbegin(), all.cend())), Outcome::Done);
+        QCOMPARE(ProcessControl::cpus({child->id}), all);
+    }
+    void coresThatCannotBe()
+    {
+        const auto child = start();
+        const QSet<int> all = ProcessControl::cpus({child->id});
+        QCOMPARE(ProcessControl::setCpus({child->id}, {}), Outcome::Refused);
+        QCOMPARE(ProcessControl::setCpus({child->id}, {-1}), Outcome::Refused);
+        QCOMPARE(ProcessControl::setCpus({child->id}, {1 << 20}), Outcome::Refused);
+        // the same PID, another process
+        QCOMPARE(ProcessControl::setCpus({{child->id.pid, child->id.startTime + 1}}, {0}), Outcome::Gone);
+        // with a piece of the system nothing is touched
+        QCOMPARE(ProcessControl::setCpus({child->id, {1, 1}}, {0}), Outcome::Protected);
+        QCOMPARE(ProcessControl::cpus({child->id}), all);
+    }
+
+    // the helper, run here as this user: what root adds to it is only that the system never says no
+    void helper()
+    {
+        Admin admin({QStringLiteral(HELPER)});
+        const auto told = [](const auto &ask) {
+            std::optional<Outcome> outcome;
+            ask([&outcome](Outcome one) {
+                outcome = one;
+            });
+            [[maybe_unused]] const bool ok = QTest::qWaitFor([&outcome] {
+                return outcome.has_value();
+            });
+            return outcome;
+        };
+        const auto child = start(u"plasmashell"_s, u"--threads"_s); // (a piece of the system, by its name)
+        const auto signal = [&](const QList<ProcessId> &processes, int which) {
+            return told([&](const Admin::Done &done) {
+                admin.signal(processes, which, done);
+            });
+        };
+        QCOMPARE(signal({child->id}, SIGTERM), Outcome::Refused); // not started yet
+        admin.start();
+        QCOMPARE(admin.state(), Admin::State::Asking);
+        QTRY_COMPARE(admin.state(), Admin::State::On);
+
+        QCOMPARE(signal({{1, Proc::startTime(1)}}, SIGTERM), Outcome::Protected);
+        QCOMPARE(signal({{child->id.pid, child->id.startTime + 1}}, SIGKILL), Outcome::Gone);
+        QVERIFY(child->running());
+
+        const QSet<int> all = ProcessControl::cpus({child->id});
+        const auto cpus = [&](const QList<int> &list) {
+            return told([&](const Admin::Done &done) {
+                admin.setCpus({child->id}, list, done);
+            });
+        };
+        QCOMPARE(cpus({}), Outcome::Refused);
+        QCOMPARE(cpus({1 << 20}), Outcome::Refused);
+        QCOMPARE(ProcessControl::cpus({child->id}), all);
+        QCOMPARE(cpus({*all.cbegin()}), Outcome::Done);
+        QCOMPARE(ProcessControl::cpus({child->id}), QSet<int>{*all.cbegin()});
+
+        QCOMPARE(told([&](const Admin::Done &done) {
+            admin.setSlow({child->id}, true, done);
+        }), Outcome::Done);
+        QVERIFY(admin.isSlow({child->id}));
+        const auto threads = Proc::threads(child->id.pid);
+        for (const qint64 thread : threads) {
+            QVERIFY(niceOf(thread) >= 10);
+        }
+
+        QCOMPARE(signal({child->id}, SIGTERM), Outcome::Done);
+        QTRY_VERIFY(!child->running());
+        admin.stop();
+        QTRY_COMPARE(admin.state(), Admin::State::Off);
+        QVERIFY(!admin.isSlow({child->id}));
+    }
+    void helperThatDoesNotStart()
+    {
+        Admin admin({u"/nowhere/at-all"_s});
+        int failed = 0;
+        connect(&admin, &Admin::failed, this, [&failed](bool refused) {
+            failed += refused ? 100 : 1;
+        });
+        admin.start();
+        QTRY_COMPARE(failed, 1);
+        QCOMPARE(admin.state(), Admin::State::Off);
+        Admin closed({u"/bin/sh"_s, u"-c"_s, u"exit 126"_s});
+        connect(&closed, &Admin::failed, this, [&failed](bool refused) {
+            failed += refused ? 100 : 1;
+        });
+        closed.start();
+        QTRY_COMPARE(failed, 101);
+    }
     void nothingIsSlowedWithAPieceOfTheSystem()
     {
         const auto child = start();

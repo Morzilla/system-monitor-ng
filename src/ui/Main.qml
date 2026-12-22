@@ -39,17 +39,19 @@ Kirigami.AbstractApplicationWindow {
         id: button
         property string name
         property string iconName
-        readonly property bool current: root.page === name
+        property bool current: root.page === name
         Layout.fillWidth: true
         implicitHeight: 38
         hoverEnabled: true
         focusPolicy: Qt.StrongFocus
-        onClicked: root.page = name
+        property string tip: text
+        property bool alwaysTip
+        onClicked: if (name) root.page = name
         Accessible.role: Accessible.PageTab
         Accessible.name: text
         Accessible.selected: current
-        QQC2.ToolTip.text: text
-        QQC2.ToolTip.visible: root.narrow && hovered
+        QQC2.ToolTip.text: tip
+        QQC2.ToolTip.visible: (root.narrow || alwaysTip) && hovered
         background: Rectangle {
             radius: 12
             color: button.current ? look.chosen : button.hovered ? look.control : "transparent"
@@ -103,6 +105,23 @@ Kirigami.AbstractApplicationWindow {
                     font: Kirigami.Theme.smallFont
                     lineHeight: 1.2
                     wrapMode: Text.Wrap
+                }
+                // the pieces of the system too: with the password, for as long as this is on
+                PageButton {
+                    visible: monitor.admin !== ""
+                    enabled: monitor.admin !== "asking"
+                    current: monitor.admin === "on"
+                    text: current ? look.t("Administrator: on", "Amministratore: sì") : enabled ? look.t("Administrator…", "Amministratore…") : look.t("Password…", "Password…")
+                    tip: current ? look.t("You can manage the system's processes too. Press to go back to yours only.", "Puoi gestire anche i processi di sistema. Premi per tornare solo ai tuoi.")
+                        : look.t("Manage the system's processes too: asks for the administrator's password.", "Gestisci anche i processi di sistema: chiede la password di amministratore.")
+                    alwaysTip: true
+                    iconName: current ? "security-high-symbolic" : "lock-symbolic"
+                    Accessible.role: Accessible.CheckBox
+                    Accessible.checked: current
+                    onClicked: {
+                        root.page = "processes";
+                        current ? monitor.stopAdmin() : monitor.startAdmin();
+                    }
                 }
             }
         }

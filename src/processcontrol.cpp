@@ -19,6 +19,7 @@
 #include <limits>
 #include <memory>
 
+#include <sched.h>
 #include <sys/resource.h>
 #include <sys/syscall.h>
 #include <unistd.h>
@@ -45,6 +46,43 @@ int shareOf(const Unit &unit)
     QFile file(u"/sys/fs/cgroup"_s + unit.path + u"/cpu.weight"_s);
     return !unit.path.isEmpty() && file.open(QIODevice::ReadOnly) ? file.readAll().trimmed().toInt() : 0;
 }
+
+// (the kernel's own set has room for 1024 CPUs and refuses a smaller one than it uses: this one is as large as needed)
+class CpuSet
+{
+public:
+    static constexpr int Most = 8192;
+    CpuSet(int count, const QList<int> &cpus)
+        : m_count(std::max(count, int(CPU_SETSIZE)))
+        , m_set(CPU_ALLOC(size_t(m_count)))
+    {
+        CPU_ZERO_S(size(), m_set);
+        for (const int cpu : cpus) {
+            CPU_SET_S(size_t(cpu), size(), m_set);
+        }
+    }
+    ~CpuSet()
+    {
+        CPU_FREE(m_set);
+    }
+    Q_DISABLE_COPY_MOVE(CpuSet)
+    size_t size() const
+    {
+        return CPU_ALLOC_SIZE(size_t(m_count));
+    }
+    cpu_set_t *get() const
+    {
+        return m_set;
+    }
+    bool has(int cpu) const
+    {
+        return CPU_ISSET_S(size_t(cpu), size(), m_set);
+    }
+
+private:
+    int m_count;
+    cpu_set_t *m_set;
+};
 
 class Descriptor
 {
@@ -208,6 +246,84 @@ ProcessControl::Outcome ProcessControl::end(const QList<ProcessId> &asked, const
         QThread::msleep(2);
     }
     return refused ? Outcome::Refused : Outcome::Done;
+}
+
+ProcessControl::Outcome ProcessControl::setCpus(const QList<ProcessId> &processes, const QList<int> &cpus)
+{
+    const auto &cores = Proc::cores();
+    int most = 0;
+    for (const Core &core : cores) {
+        most = std::max(most, core.cpus.constLast() + 1);
+    }
+    for (const int cpu : cpus) {
+        if (cpu < 0 || cpu >= most) {
+            return Outcome::Refused;
+        }
+    }
+    if (cpus.isEmpty()) {
+        return Outcome::Refused;
+    }
+    QList<ProcessId> mine;
+    for (const ProcessId &process : processes) {
+        const Outcome outcome = check(process);
+        if (outcome == Outcome::Protected) {
+            return outcome;
+        }
+        if (outcome == Outcome::Done) {
+            mine.append(process);
+        }
+    }
+    if (mine.isEmpty()) {
+        return Outcome::Gone;
+    }
+    const CpuSet wanted(most, cpus);
+    bool done = false;
+    bool refused = false;
+    for (const ProcessId &process : std::as_const(mine)) {
+        // (a thread started meanwhile by one that had not been told yet: a second look finds it)
+        QSet<qint64> told;
+        for (int look = 0; look < 4; ++look) {
+            if (Proc::startTime(process.pid) != process.startTime) {
+                break;
+            }
+            bool more = false;
+            const auto threads = Proc::threads(process.pid);
+            for (const qint64 thread : threads) {
+                if (told.contains(thread)) {
+                    continue;
+                }
+                told.insert(thread);
+                more = true;
+                if (sched_setaffinity(pid_t(thread), wanted.size(), wanted.get()) == 0) {
+                    done = true;
+                } else if (errno != ESRCH) {
+                    refused = true;
+                }
+            }
+            if (!more) {
+                break;
+            }
+        }
+    }
+    return refused ? Outcome::Refused : done ? Outcome::Done : Outcome::Gone;
+}
+
+QSet<int> ProcessControl::cpus(const QList<ProcessId> &processes)
+{
+    QSet<int> all;
+    CpuSet now(CpuSet::Most, {});
+    for (const ProcessId &process : processes) {
+        if (sched_getaffinity(pid_t(process.pid), now.size(), now.get()) == 0) {
+            for (const Core &core : Proc::cores()) {
+                for (const int cpu : core.cpus) {
+                    if (now.has(cpu)) {
+                        all.insert(cpu);
+                    }
+                }
+            }
+        }
+    }
+    return all;
 }
 
 bool ProcessControl::hasShare(const Unit &unit)

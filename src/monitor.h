@@ -6,6 +6,7 @@
 // into rows; the chosen app with its last minute; the notice when something is heavy; closing and slowing down.
 #pragma once
 
+#include "admin.h"
 #include "gpuuse.h"
 #include "grouping.h"
 #include "machine.h"
@@ -56,8 +57,12 @@ class Monitor : public QObject
     Q_PROPERTY(QVariantMap rest READ rest NOTIFY topChanged)
     /** the short commands' part of the processor, "12%", or empty */
     Q_PROPERTY(QString shortCommands READ shortCommands NOTIFY updated)
-    /** what the question on the screen is about: {name, count}, empty when there is none (any more) */
+    /** what the question on the screen is about: {name, count, system, gentle}, empty when there is none (any more) */
     Q_PROPERTY(QVariantMap asked READ asked NOTIFY askedChanged)
+    /** what acts on the pieces of the system: "" where it is not installed, or "off", "asking" (for the password), "on" */
+    Q_PROPERTY(QString admin READ admin NOTIFY adminChanged)
+    /** the question about the cores: {name, cores: [{name, cpus, state 0 none, 1 some, 2 all}]}, or empty */
+    Q_PROPERTY(QVariantMap coresAsked READ coresAsked NOTIFY coresAskedChanged)
     /** while it cannot be seen nothing is measured */
     Q_PROPERTY(QWindow *window READ window WRITE setWindow NOTIFY windowChanged)
     Q_PROPERTY(QString message READ message NOTIFY messageChanged)
@@ -86,6 +91,8 @@ public:
     QVariantMap rest() const;
     QString shortCommands() const;
     QVariantMap asked() const;
+    QVariantMap coresAsked() const;
+    QString admin() const;
     QWindow *window() const;
     void setWindow(QWindow *window);
     QString message() const;
@@ -102,6 +109,16 @@ public:
     Q_INVOKABLE void forgetForceClose();
     Q_INVOKABLE void forceClose();
     Q_INVOKABLE void setSlow(bool slow);
+    Q_INVOKABLE void askCores();
+    Q_INVOKABLE void forgetCores();
+    /** the numbers of the CPUs it may use from now on */
+    Q_INVOKABLE void setCores(const QList<int> &cpus);
+    /** asks for the administrator's password, and from then on the pieces of the system can be managed too */
+    Q_INVOKABLE void startAdmin();
+    Q_INVOKABLE void stopAdmin();
+    Q_INVOKABLE void copyPids() const;
+    /** its program's file, in the file manager */
+    Q_INVOKABLE void showProgram() const;
 
 Q_SIGNALS:
     void viewChanged();
@@ -110,6 +127,8 @@ Q_SIGNALS:
     void topChanged();
     void messageChanged();
     void askedChanged();
+    void coresAskedChanged();
+    void adminChanged();
     void windowChanged();
     void reveal(const QString &key);
 
@@ -169,13 +188,24 @@ private:
         QList<ProcessId> processes;
         bool present = false;
         bool system = false;
+        bool byAdmin = false; // a piece of the system, that the helper may act on
         bool mixed = false; // unrelated commands of several sessions: only one at a time can be closed
         QList<Unit> units;
         QList<Unit> ownUnits;
         bool allowed() const
         {
-            return present && !system && !mixed;
+            return present && (!system || byAdmin) && !mixed;
         }
+    };
+
+    struct Asked {
+        QString key{};
+        QString name{};
+        QList<ProcessId> processes{};
+        QStringList units{}; // paths
+        QSet<ProcessId> others{}; // that were there already
+        bool system = false;
+        bool gentle = false; // asked to end, and not ended at once
     };
 
     void refresh();
@@ -198,7 +228,14 @@ private:
     bool ready() const;
     bool columnKnown(int figure) const;
     Chosen target() const;
+    Chosen targetOf(const QString &key) const;
+    /** the processes of a row inside an app: the ones of one kind */
+    QList<qint64> kindPids(const QString &key) const;
     void say(const QString &message);
+    /** close(), or by force, for a piece of the system: always asked first */
+    void askSystem(const Chosen &chosen, bool gentle);
+    void endSystem();
+    void toldCores(const Asked &asked, const QList<int> &cpus, ProcessControl::Outcome outcome);
 
     KSysGuard::ProcessDataModel m_source;
     QStringList m_attributes;
@@ -207,6 +244,7 @@ private:
     Windows m_windows;
     Machine m_machine;
     ProcessControl m_control;
+    Admin m_admin;
     RowModel m_rows;
     QTimer m_refresh;
     QTimer m_restart;
@@ -247,14 +285,8 @@ private:
     bool m_closingWindow = false;
     bool m_closingForced = false;
     QStringList m_closingUnits; // of what was forced, by path
-    struct Asked {
-        QString key{};
-        QString name{};
-        QList<ProcessId> processes{};
-        QStringList units{}; // paths
-        QSet<ProcessId> others{}; // that were there already
-    };
     Asked m_asked;
+    Asked m_coresAsked;
     bool m_slowing = false; // systemd has not answered yet
     QElapsedTimer m_uptime;
 };

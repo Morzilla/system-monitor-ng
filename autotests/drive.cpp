@@ -4,7 +4,8 @@
 */
 // sysmondrive OUTDIR WxH ACTION…: the program's window, driven with real mouse and key events. Only for a hidden
 // compositor: see hidden.sh.
-//   click:TEXT  dclick:TEXT  hover:TEXT  away  key:NAME  type:TEXT  wait:MS  shot:NAME  texts  rows[:MOST]  sh:COMMAND  load:MS (own CPU)  minimize  restore
+//   rclick:TEXT (the first of that name, in the list)  click:TEXT  dclick:TEXT  hover:TEXT  away  key:NAME  type:TEXT  wait:MS  shot:NAME  texts  rows[:MOST]  sh:COMMAND  load:MS (own CPU)  minimize  restore
+#include "admin.h"
 #include "monitor.h"
 
 #include <KLocalizedQmlContext>
@@ -30,7 +31,7 @@ Q_IMPORT_PLUGIN(org_ng_systemmonitorPlugin)
 namespace
 {
 // the one drawn last, which is the one on top: a dialog's button over the page's of the same name
-QQuickItem *find(QQuickItem *root, const QString &text)
+QQuickItem *find(QQuickItem *root, const QString &text, bool first = false)
 {
     if (!root->isVisible() || root->opacity() == 0) {
         return nullptr;
@@ -41,8 +42,11 @@ QQuickItem *find(QQuickItem *root, const QString &text)
     const auto children = root->childItems();
     QQuickItem *found = nullptr;
     for (QQuickItem *child : children) {
-        if (auto *one = find(child, text)) {
+        if (auto *one = find(child, text, first)) {
             found = one;
+            if (first) {
+                break;
+            }
         }
     }
     return found;
@@ -81,6 +85,10 @@ int main(int argc, char **argv)
     if (arguments.size() < 3) {
         return 1;
     }
+    // (no question for the password here: HELPER is a command that starts the helper as this user)
+    if (const QString helper = qEnvironmentVariable("HELPER"); !helper.isEmpty()) {
+        Admin::setUsualCommand(helper.split(u' '));
+    }
     QQmlApplicationEngine engine;
     KLocalization::setupLocalizedContext(&engine);
     engine.loadFromModule("org.ng.systemmonitor", "Main");
@@ -102,8 +110,8 @@ int main(int argc, char **argv)
     for (const QString &argument : arguments.mid(3)) {
         const QString action = argument.section(u':', 0, 0);
         const QString value = argument.section(u':', 1);
-        if (action == "click"_L1 || action == "hover"_L1 || action == "dclick"_L1) {
-            QQuickItem *item = find(window->contentItem(), value);
+        if (action == "click"_L1 || action == "hover"_L1 || action == "dclick"_L1 || action == "rclick"_L1) {
+            QQuickItem *item = find(window->contentItem(), value, action == "rclick"_L1);
             if (!item) {
                 out << "NOT FOUND " << value << '\n';
                 continue;
@@ -113,6 +121,8 @@ int main(int argc, char **argv)
             QTest::qWait(50);
             if (action == "click"_L1) {
                 QTest::mouseClick(window, Qt::LeftButton, {}, at);
+            } else if (action == "rclick"_L1) {
+                QTest::mouseClick(window, Qt::RightButton, {}, at);
             } else if (action == "dclick"_L1) {
                 QTest::mouseDClick(window, Qt::LeftButton, {}, at);
             }

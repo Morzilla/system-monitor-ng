@@ -11,6 +11,9 @@
 #include <sensors/Sensor.h>
 #include <sensors/SensorQuery.h>
 
+#include <KConfigGroup>
+#include <KSharedConfig>
+
 #include <QDir>
 #include <QFile>
 #include <QRegularExpression>
@@ -144,6 +147,19 @@ Machine::Machine(QObject *parent)
     want(u"memory/physical/cache"_s, true);
     want(u"memory/swap/used"_s, true);
     want(u"memory/swap/total"_s, true);
+    const auto &all = Proc::cores();
+    for (int core = 0; core < all.size(); ++core) {
+        for (int i = 0; i < all[core].cpus.size(); ++i) {
+            // (a core that does two things at a time has two graphs: 1a, 1b)
+            QString name = u"Core %1"_s.arg(core + 1);
+            if (all[core].cpus.size() > 1) {
+                name += QChar(u'a' + i);
+            }
+            m_cpuThreads.append({.sensor = u"cpu/cpu%1/usage"_s.arg(all[core].cpus[i]), .name = name});
+            want(m_cpuThreads.constLast().sensor, true);
+        }
+    }
+    m_byCore = KSharedConfig::openConfig()->group(u"Performance"_s).readEntry("ByCore", false);
     m_signature = networkSignature();
     look();
 }
@@ -367,6 +383,18 @@ void Machine::updateCards()
         for (Card &c : m_cards) {
             c.history = History();
         }
+        for (Thread &thread : m_cpuThreads) {
+            thread.history = History();
+        }
+    }
+    for (Thread &thread : m_cpuThreads) {
+        const auto figure = m_detailed ? value(thread.sensor) : std::nullopt;
+        thread.ready = figure.has_value();
+        thread.value = figure.value_or(0);
+        thread.now = figure ? Format::number(*figure, 0) + u'%' : u"…"_s;
+        if (figure) {
+            thread.history.add(*figure);
+        }
     }
     const auto show = [this](const QString &id, const std::optional<double> &figure, const QString &now, const QString &sub) {
         Card *c = card(id);
@@ -563,10 +591,44 @@ void Machine::setDetailed(bool detailed)
         return;
     }
     m_detailed = detailed;
+    // (they are measured only while this page is open: a new minute begins)
+    for (Thread &thread : m_cpuThreads) {
+        thread.history = History();
+        thread.ready = false;
+    }
     for (const auto &item : m_metrics) {
         item.second->sensor.setEnabled(!m_resting && (!item.second->onlyDetailed || detailed));
     }
     Q_EMIT updated();
+}
+
+bool Machine::byCore() const
+{
+    return m_byCore;
+}
+
+void Machine::setByCore(bool byCore)
+{
+    if (m_byCore != byCore) {
+        m_byCore = byCore;
+        KSharedConfig::openConfig()->group(u"Performance"_s).writeEntry("ByCore", byCore);
+        Q_EMIT updated();
+    }
+}
+
+QVariantList Machine::cores() const
+{
+    QVariantList list;
+    if (!m_byCore) {
+        return list;
+    }
+    for (const Thread &thread : m_cpuThreads) {
+        list.append(QVariantMap{{u"name"_s, thread.name},
+                                {u"now"_s, thread.ready ? thread.now : u"…"_s},
+                                {u"value"_s, thread.value},
+                                {u"values"_s, QVariant::fromValue(thread.history.values())}});
+    }
+    return list;
 }
 
 bool Machine::silent() const
