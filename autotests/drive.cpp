@@ -103,6 +103,7 @@ int main(int argc, char **argv)
     auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst());
     const QStringList size = arguments[2].split(u'x');
     window->resize(size[0].toInt(), size[1].toInt());
+    window->show();
     if (!QTest::qWaitForWindowExposed(window)) {
         out << "no window\n";
         return 1;

@@ -72,11 +72,12 @@ target_link_libraries(sysmonui PUBLIC
 # (libksysguard's headers include each other from their own folder)
 target_include_directories(sysmonui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 
-add_executable(ng-system-monitor main.cpp)
+add_executable(ng-system-monitor main.cpp windowplace.cpp windowplace.h)
 target_compile_definitions(ng-system-monitor PRIVATE SYSMON_VERSION="${PROJECT_VERSION}")
 target_link_libraries(ng-system-monitor PRIVATE
     sysmonui
     sysmonuiplugin
+    KF6::ConfigGui
     KF6::CoreAddons
     KF6::DBusAddons
     KF6::I18n
@@ -85,4 +86,10 @@ target_link_libraries(ng-system-monitor PRIVATE
     Qt6::QuickControls2
     Qt6::Widgets
 )
+# the window's place, kept by the compositor: Qt has it only in its private headers
+find_package(Qt6GuiPrivate 6.8 QUIET)
+target_compile_definitions(ng-system-monitor PRIVATE WITH_WINDOW_SESSION=$<BOOL:${Qt6GuiPrivate_FOUND}>)
+if(Qt6GuiPrivate_FOUND)
+    target_link_libraries(ng-system-monitor PRIVATE Qt6::GuiPrivate)
+endif()
 install(TARGETS ng-system-monitor ${KDE_INSTALL_TARGETS_DEFAULT_ARGS})

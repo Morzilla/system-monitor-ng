@@ -18,7 +18,8 @@ Kirigami.AbstractApplicationWindow {
     height: Math.min(Screen.desktopAvailableHeight, 840)
     minimumWidth: 900
     minimumHeight: 560
-    visible: true
+    // (shown by the program, once it is where it was)
+    visible: false
 
     property string page: "processes"
     // (the names of the pages make room for the list in a small window)
