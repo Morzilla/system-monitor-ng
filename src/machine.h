@@ -7,12 +7,15 @@
 #pragma once
 
 #include "hardware.h"
+#include "history.h"
 
 #include <QList>
 #include <QObject>
+#include <QTimer>
 #include <QVariant>
 #include <qqmlintegration.h>
 
+#include <array>
 #include <map>
 #include <memory>
 #include <optional>
@@ -22,23 +25,6 @@ namespace KSysGuard
 class Sensor;
 class SensorQuery;
 }
-
-/** the last minute of a figure, one value every update */
-class History
-{
-public:
-    static constexpr int Interval = 2; // seconds, a little over: 2.2 with the work and the pause in between
-    static constexpr int Length = 28;
-
-    void add(double value);
-    const QList<double> &values() const
-    {
-        return m_values;
-    }
-
-private:
-    QList<double> m_values;
-};
 
 class Machine : public QObject
 {
@@ -65,13 +51,21 @@ class Machine : public QObject
     Q_PROPERTY(bool twoKinds READ twoKinds CONSTANT)
     /** the chosen part's graph has a line for each way (reading and writing, receiving and sending), or one for both */
     Q_PROPERTY(bool separate READ separate WRITE setSeparate NOTIFY updated)
+    /** milliseconds between two values of the graphs, one of Paces. The list of the processes has its own clock */
+    Q_PROPERTY(int pace READ pace WRITE setPace NOTIFY updated)
+    /** how many values a graph has in a minute */
+    Q_PROPERTY(int length READ length NOTIFY updated)
     Q_PROPERTY(QString summary READ summary NOTIFY updated)
 
 public:
+    static constexpr std::array Paces{500, 1000, 2000}; // (the service itself measures twice a second)
+    /** the mean over the time between two looks of the list, or between two values of the graphs */
+    enum class Over { List, Graph };
+
     explicit Machine(QObject *parent = nullptr);
     ~Machine() override;
 
-    /** once every History::Interval, by the list's own clock, so that there is only one */
+    /** once every History::Interval, with the list: its shares and the machine's are over the same time */
     void tick(int processCount);
 
     QVariantList cards() const;
@@ -90,23 +84,27 @@ public:
     bool twoKinds() const;
     bool separate() const;
     void setSeparate(bool separate);
+    int pace() const;
+    void setPace(int pace);
+    int length() const;
     QString summary() const;
 
     /** nobody is looking: the sensors are let go */
     void setResting(bool resting);
 
     /** nothing when there is no sensor for it */
-    std::optional<double> cpu() const; // percent
-    std::optional<double> memoryUsed() const; // 0…1
+    std::optional<double> cpu(Over over = Over::List) const; // percent
+    std::optional<double> memoryUsed(Over over = Over::List) const; // 0…1
     /** the files kept in memory, that make room as soon as a program needs it; bytes */
-    std::optional<double> memoryCache() const;
-    double memoryTotal() const;
-    std::optional<double> disk() const; // bytes a second
-    std::optional<double> network() const;
-    std::optional<double> gpu() const; // percent
+    std::optional<double> memoryCache(Over over = Over::List) const;
+    double memoryTotal(Over over = Over::List) const;
+    std::optional<double> disk(Over over = Over::List) const; // bytes a second
+    std::optional<double> network(Over over = Over::List) const;
+    std::optional<double> gpu(Over over = Over::List) const; // percent
 
 Q_SIGNALS:
     void updated();
+    void chosenChanged();
 
 private:
     struct Metric;
@@ -149,13 +147,15 @@ private:
     void look();
     void sensorsFound(const QStringList &ids);
     QString networkSignature() const;
-    std::optional<double> value(const QString &id) const;
-    std::optional<double> sum(const QStringList &ids) const;
+    std::optional<double> value(const QString &id, Over over = Over::Graph) const;
+    std::optional<double> sum(const QStringList &ids, Over over = Over::Graph) const;
     std::optional<double> warm(const QString &id) const;
     QString text(const QString &id) const;
     void want(const QString &id, bool onlyDetailed = false);
     Card *card(const QString &id);
+    void draw();
     void updateCards();
+    void startAgain();
     QVariantList facts(const QString &id) const;
 
     std::map<QString, std::unique_ptr<Metric>> m_metrics;
@@ -174,6 +174,8 @@ private:
     QString m_signature;
     QString m_chosen;
     QString m_cpuModel;
+    QTimer m_draw;
+    int m_pace = 1000;
     int m_cores = 0;
     int m_threads = 0;
     int m_processes = 0;

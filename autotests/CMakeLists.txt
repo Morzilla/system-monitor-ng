@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 include(ECMAddTests)
 
-ecm_add_tests(groupingtest.cpp controltest.cpp LINK_LIBRARIES sysmoncore Qt6::Test Qt6::DBus)
+ecm_add_tests(groupingtest.cpp controltest.cpp historytest.cpp LINK_LIBRARIES sysmoncore Qt6::Test Qt6::DBus)
 
 target_compile_definitions(controltest PRIVATE HELPER="$<TARGET_FILE:ng-system-monitor-helper>")
 add_dependencies(controltest ng-system-monitor-helper)

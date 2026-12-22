@@ -28,16 +28,9 @@ using namespace Qt::StringLiterals;
 using KSysGuard::Sensor;
 using KSysGuard::SensorQuery;
 
-void History::add(double value)
-{
-    m_values.append(value);
-    if (m_values.size() > Length) {
-        m_values.removeFirst();
-    }
-}
-
 // A sensor. For what goes up and down all the time, the mean of what it said since the last look: the service
-// measures twice a second, and one value in four would miss the short bursts and catch others whole.
+// measures twice a second, and one value in four would miss the short bursts and catch others whole. The list and the
+// graphs look each at its own pace, and have each its own mean.
 struct Machine::Metric {
     explicit Metric(const QString &id)
         : sensor(id)
@@ -47,27 +40,33 @@ struct Machine::Metric {
             bool ok = false;
             const double value = sensor.value().toDouble(&ok);
             if (ok) {
-                total += value;
-                ++count;
+                for (Mean &one : means) {
+                    one.total += value;
+                    ++one.count;
+                }
             }
         });
     }
-    void settle()
+    void settle(Over over)
     {
         // (it only speaks when the value changes: silence means the last one still holds)
-        figure = mean && count > 0 ? total / count : sensor.value().toDouble();
-        total = 0;
-        count = 0;
+        Mean &one = means[size_t(over)];
+        one.figure = mean && one.count > 0 ? one.total / one.count : sensor.value().toDouble();
+        one.total = 0;
+        one.count = 0;
     }
     bool ready() const
     {
         return sensor.status() == Sensor::Status::Ready && sensor.value().isValid();
     }
+    struct Mean {
+        double total = 0;
+        int count = 0;
+        double figure = 0;
+    };
     Sensor sensor;
     const bool mean;
-    double total = 0;
-    int count = 0;
-    double figure = 0;
+    std::array<Mean, 2> means{};
     bool onlyDetailed = false;
 };
 
@@ -191,6 +190,12 @@ Machine::Machine(QObject *parent)
     for (Card &c : m_cards) {
         c.separate = KSharedConfig::openConfig()->group(u"Performance"_s).readEntry(u"Separate-"_s + c.id, true);
     }
+    const int pace = KSharedConfig::openConfig()->group(u"Performance"_s).readEntry("Pace", m_pace);
+    m_pace = std::ranges::count(Paces, pace) > 0 ? pace : m_pace;
+    startAgain();
+    m_draw.setTimerType(Qt::PreciseTimer);
+    connect(&m_draw, &QTimer::timeout, this, &Machine::draw);
+    m_draw.start(m_pace);
     m_signature = networkSignature();
     look();
 }
@@ -314,20 +319,20 @@ QString Machine::networkSignature() const
     return signature;
 }
 
-std::optional<double> Machine::value(const QString &id) const
+std::optional<double> Machine::value(const QString &id, Over over) const
 {
     const auto it = m_metrics.find(id);
     if (it == m_metrics.end() || !it->second->ready()) {
         return std::nullopt;
     }
-    return it->second->figure;
+    return it->second->means[size_t(over)].figure;
 }
 
-std::optional<double> Machine::sum(const QStringList &ids) const
+std::optional<double> Machine::sum(const QStringList &ids, Over over) const
 {
     std::optional<double> total;
     for (const QString &id : ids) {
-        if (const auto one = value(id)) {
+        if (const auto one = value(id, over)) {
             total = total.value_or(0) + *one;
         }
     }
@@ -351,59 +356,64 @@ void Machine::setResting(bool resting)
 {
     m_resting = resting;
     m_startAgain = m_startAgain || resting;
+    if (resting) {
+        m_draw.stop();
+    } else {
+        m_draw.start(m_pace);
+    }
     for (const auto &item : m_metrics) {
         item.second->sensor.setEnabled(!resting && (!item.second->onlyDetailed || m_detailed));
     }
 }
 
-std::optional<double> Machine::cpu() const
+std::optional<double> Machine::cpu(Over over) const
 {
-    return value(u"cpu/all/usage"_s);
+    return value(u"cpu/all/usage"_s, over);
 }
 
-std::optional<double> Machine::memoryUsed() const
+std::optional<double> Machine::memoryUsed(Over over) const
 {
-    const auto used = value(u"memory/physical/used"_s);
-    const double total = memoryTotal();
+    const auto used = value(u"memory/physical/used"_s, over);
+    const double total = memoryTotal(over);
     return used && total > 0 ? std::optional(*used / total) : std::nullopt;
 }
 
-std::optional<double> Machine::memoryCache() const
+std::optional<double> Machine::memoryCache(Over over) const
 {
     // (What is neither used nor free. The sensor of the cache also counts what programs share with each other, and
     // the one of the free memory counts the cache as free: the kernel says it as it is.)
     static const QRegularExpression line(u"^MemFree:\\s+(\\d+) kB"_s, QRegularExpression::MultilineOption);
-    const auto used = memoryUsed();
+    const auto used = memoryUsed(over);
     QFile info(u"/proc/meminfo"_s);
     if (!used || !info.open(QIODevice::ReadOnly)) {
         return std::nullopt;
     }
     const auto free = line.match(QString::fromLatin1(info.readAll()));
-    return free.hasMatch() ? std::optional(std::max(0.0, memoryTotal() * (1 - *used) - free.captured(1).toDouble() * 1024)) : std::nullopt;
+    return free.hasMatch() ? std::optional(std::max(0.0, memoryTotal(over) * (1 - *used) - free.captured(1).toDouble() * 1024)) : std::nullopt;
 }
 
-double Machine::memoryTotal() const
+double Machine::memoryTotal(Over over) const
 {
-    return value(u"memory/physical/total"_s).value_or(0);
+    return value(u"memory/physical/total"_s, over).value_or(0);
 }
 
-std::optional<double> Machine::disk() const
+std::optional<double> Machine::disk(Over over) const
 {
-    const auto read = sum(m_diskReads);
-    const auto written = sum(m_diskWrites);
+    const auto read = sum(m_diskReads, over);
+    const auto written = sum(m_diskWrites, over);
     return read || written ? std::optional(read.value_or(0) + written.value_or(0)) : std::nullopt;
 }
 
-std::optional<double> Machine::network() const
+std::optional<double> Machine::network(Over over) const
 {
-    const auto down = sum(m_downloads);
-    const auto up = sum(m_uploads);
+    const auto down = sum(m_downloads, over);
+    const auto up = sum(m_uploads, over);
     return down || up ? std::optional(down.value_or(0) + up.value_or(0)) : std::nullopt;
 }
 
-std::optional<double> Machine::gpu() const
+std::optional<double> Machine::gpu(Over over) const
 {
-    return m_gpu.isEmpty() ? std::nullopt : value(m_gpu + u"/usage"_s);
+    return m_gpu.isEmpty() ? std::nullopt : value(m_gpu + u"/usage"_s, over);
 }
 
 void Machine::tick(int processCount)
@@ -411,7 +421,7 @@ void Machine::tick(int processCount)
     m_processes = processCount;
     ++m_ticks;
     for (const auto &item : m_metrics) {
-        item.second->settle();
+        item.second->settle(Over::List);
     }
     // a cable plugged in, a Wi-Fi network joined: its sensors come a moment later
     if (const QString now = networkSignature(); now != m_signature) {
@@ -422,8 +432,31 @@ void Machine::tick(int processCount)
         --m_lookAgain;
         look();
     }
-    updateCards();
     Q_EMIT updated();
+}
+
+void Machine::draw()
+{
+    for (const auto &item : m_metrics) {
+        item.second->settle(Over::Graph);
+    }
+    updateCards();
+    if (m_detailed) { // (or else nobody sees them: the list's own updates will do)
+        Q_EMIT updated();
+    }
+}
+
+void Machine::startAgain()
+{
+    for (Card &c : m_cards) {
+        c.history = History(length());
+        for (auto &part : c.parts) {
+            part.history = History(length());
+        }
+    }
+    for (Thread &thread : m_cpuThreads) {
+        thread.history = History(length());
+    }
 }
 
 Machine::Card *Machine::card(const QString &id)
@@ -438,15 +471,7 @@ void Machine::updateCards()
 {
     if (m_startAgain) {
         m_startAgain = false;
-        for (Card &c : m_cards) {
-            c.history = History();
-            for (auto &part : c.parts) {
-                part.history = History();
-            }
-        }
-        for (Thread &thread : m_cpuThreads) {
-            thread.history = History();
-        }
+        startAgain();
     }
     for (Thread &thread : m_cpuThreads) {
         const auto figure = m_detailed ? value(thread.sensor) : std::nullopt;
@@ -477,7 +502,7 @@ void Machine::updateCards()
         }
     };
 
-    const auto cpu = this->cpu();
+    const auto cpu = this->cpu(Over::Graph);
     QStringList sub;
     if (const auto speed = value(u"cpu/all/averageFrequency"_s); speed && *speed > 0) {
         sub.append(Format::number(*speed / 1000, 1) + u" GHz"_s);
@@ -487,18 +512,19 @@ void Machine::updateCards()
     }
     show(u"cpu"_s, cpu, Format::number(cpu.value_or(0), 0) + u'%', sub.join(u" · "_s));
 
-    const auto memory = memoryUsed();
+    const auto memory = memoryUsed(Over::Graph);
+    const double memoryTotal = this->memoryTotal(Over::Graph);
     Card *c = show(u"memory"_s, memory ? std::optional(*memory * 100) : std::nullopt, Format::number(memory.value_or(0) * 100, 0) + u'%',
-                   t("%1 of %2", "%1 di %2").arg(Format::number(memory.value_or(0) * memoryTotal() / Format::GiB, 1), Format::size(memoryTotal())));
-    c->model = Format::size(memoryTotal());
-    const auto cache = memoryCache();
+                   t("%1 of %2", "%1 di %2").arg(Format::number(memory.value_or(0) * memoryTotal / Format::GiB, 1), Format::size(memoryTotal)));
+    c->model = Format::size(memoryTotal);
+    const auto cache = memoryCache(Over::Graph);
     if (memory && cache) { // (both or none: one is drawn over the other)
-        const double programs = *memory * memoryTotal();
+        const double programs = *memory * memoryTotal;
         part(u"memory"_s, 0, *memory * 100, Format::size(programs));
-        part(u"memory"_s, 1, (programs + *cache) / memoryTotal() * 100, Format::size(*cache));
+        part(u"memory"_s, 1, (programs + *cache) / memoryTotal * 100, Format::size(*cache));
     }
 
-    const auto disk = this->disk();
+    const auto disk = this->disk(Over::Graph);
     const QStorageInfo root = QStorageInfo::root();
     c = show(u"disk"_s, disk, Format::speed(disk.value_or(0)), t("%1 used", "%1 occupati").arg(Format::size(double(root.bytesTotal() - root.bytesFree()))));
     c->model = t("%1 in all", "%1 in tutto").arg(Format::size(double(root.bytesTotal())));
@@ -508,7 +534,7 @@ void Machine::updateCards()
     part(u"disk"_s, 0, read, Format::speed(read.value_or(0)));
     part(u"disk"_s, 1, written, Format::speed(written.value_or(0)));
 
-    const auto network = this->network();
+    const auto network = this->network(Over::Graph);
     part(u"network"_s, 0, sum(m_downloads), Format::speed(sum(m_downloads).value_or(0)));
     part(u"network"_s, 1, sum(m_uploads), Format::speed(sum(m_uploads).value_or(0)));
     const double down = sum(m_downloads).value_or(0) / Format::MiB;
@@ -524,7 +550,7 @@ void Machine::updateCards()
         rate->top = rateTop(values.isEmpty() ? 0 : *std::max_element(values.cbegin(), values.cend()));
     }
 
-    const auto gpu = this->gpu();
+    const auto gpu = this->gpu(Over::Graph);
     const auto video = value(m_gpu + u"/usedVram"_s);
     c = show(u"gpu"_s, gpu, Format::number(gpu.value_or(0), 0) + u'%', video ? t("%1 used", "%1 usati").arg(Format::size(*video)) : QString());
     c->model = shortGpu(text(m_gpu + u"/name"_s));
@@ -685,6 +711,7 @@ void Machine::setChosen(const QString &id)
     if (m_chosen != id) {
         m_chosen = id;
         Q_EMIT updated();
+        Q_EMIT chosenChanged();
     }
 }
 
@@ -701,7 +728,7 @@ void Machine::setDetailed(bool detailed)
     m_detailed = detailed;
     // (they are measured only while this page is open: a new minute begins)
     for (Thread &thread : m_cpuThreads) {
-        thread.history = History();
+        thread.history = History(length());
         thread.ready = false;
     }
     for (const auto &item : m_metrics) {
@@ -738,6 +765,38 @@ void Machine::setSeparate(bool separate)
         KSharedConfig::openConfig()->group(u"Performance"_s).writeEntry(u"Separate-"_s + c->id, separate);
         Q_EMIT updated();
     }
+}
+
+int Machine::pace() const
+{
+    return m_pace;
+}
+
+void Machine::setPace(int pace)
+{
+    if (m_pace == pace || std::ranges::count(Paces, pace) == 0) {
+        return;
+    }
+    m_pace = pace;
+    KSharedConfig::openConfig()->group(u"Performance"_s).writeEntry("Pace", pace);
+    for (Card &c : m_cards) {
+        c.history.stretch(length());
+        for (auto &part : c.parts) {
+            part.history.stretch(length());
+        }
+    }
+    for (Thread &thread : m_cpuThreads) {
+        thread.history.stretch(length());
+    }
+    if (!m_resting) {
+        m_draw.start(m_pace);
+    }
+    Q_EMIT updated();
+}
+
+int Machine::length() const
+{
+    return 60000 / m_pace + 1;
 }
 
 bool Machine::byThread() const

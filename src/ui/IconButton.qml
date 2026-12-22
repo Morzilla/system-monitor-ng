@@ -12,12 +12,13 @@ QQC2.AbstractButton {
     id: button
     required property Look look
     property string source
+    property bool open // (what it opens is there: its name would lie over it)
     implicitWidth: 34
     implicitHeight: 34
     hoverEnabled: true
     Accessible.name: text
     QQC2.ToolTip.text: text
-    QQC2.ToolTip.visible: hovered
+    QQC2.ToolTip.visible: hovered && !open
     QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
     background: Rectangle {
         radius: 12

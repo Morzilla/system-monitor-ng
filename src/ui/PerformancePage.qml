@@ -19,6 +19,9 @@ Item {
     required property Look look
     readonly property Machine machine: monitor.machine
     readonly property var part: machine.current
+    // (made anew at each reading: once here, and not once for each card and each core)
+    readonly property var cards: machine.cards
+    readonly property var cores: machine.cores
     readonly property bool byCore: part.id === "cpu" && machine.byCore
     readonly property bool byThread: machine.byThread && machine.twoThreads !== ""
 
@@ -161,6 +164,33 @@ Item {
                     font.weight: Font.DemiBold
                 }
                 IconButton {
+                    id: paceButton
+                    look: page.look
+                    text: page.look.t("Speed of the graphs", "Velocità dei grafici")
+                    source: "chronometer"
+                    open: paceMenu.visible
+                    Accessible.role: Accessible.ButtonMenu
+                    onClicked: paceMenu.visible ? paceMenu.close() : paceMenu.popup(paceButton, 0, height + 4)
+                    QQC2.Menu {
+                        id: paceMenu
+                        Repeater {
+                            model: [
+                                { pace: 500, text: page.look.t("Fast: twice a second", "Veloce: due volte al secondo") },
+                                { pace: 1000, text: page.look.t("Normal: every second", "Normale: ogni secondo") },
+                                { pace: 2000, text: page.look.t("Slow: every 2 seconds", "Lenta: ogni 2 secondi") }
+                            ]
+                            QQC2.MenuItem {
+                                required property var modelData
+                                text: modelData.text
+                                checkable: true
+                                autoExclusive: true
+                                checked: page.machine.pace === modelData.pace
+                                onTriggered: page.machine.pace = modelData.pace
+                            }
+                        }
+                    }
+                }
+                IconButton {
                     look: page.look
                     text: page.look.t("Save a picture of the graphs…", "Salva un'immagine dei grafici…")
                     source: "camera-photo-symbolic"
@@ -168,18 +198,18 @@ Item {
                 }
             }
             QQC2.Label {
-                visible: page.machine.cards.length === 0
+                visible: page.cards.length === 0
                 Layout.fillWidth: true
                 text: page.look.t("Measuring…", "Sto misurando…")
                 color: page.look.hint
             }
             Repeater {
-                // (by number and not by the list itself: a new list every two seconds would make new cards each time)
-                model: page.machine.cards.length
+                // (by number and not by the list itself: a new list at each reading would make new cards each time)
+                model: page.cards.length
                 QQC2.AbstractButton {
                     id: card
                     required property int index
-                    readonly property var data_: page.machine.cards[index] ?? {}
+                    readonly property var data_: page.cards[index] ?? {}
                     readonly property bool current: page.machine.chosen === data_.id
                     Layout.fillWidth: true
                     implicitHeight: data_.hardware ? 90 : 82
@@ -215,6 +245,7 @@ Item {
                                 anchors.margins: 1
                                 lines: 0
                                 thickness: 1.6
+                                length: page.machine.length
                                 values: card.data_.values ?? []
                                 peak: card.data_.top ?? 100
                                 color: card.data_.color ?? "gray"
@@ -292,7 +323,7 @@ Item {
                         background: null
                         GridLayout {
                             id: coreGrid
-                            readonly property int count: page.machine.cores.length
+                            readonly property int count: page.cores.length
                             function leastHeight(rows) {
                                 return rows * 48 + (rows - 1) * rowSpacing;
                             }
@@ -322,7 +353,7 @@ Item {
                                 Rectangle {
                                     id: coreCell
                                     required property int index
-                                    readonly property var data_: page.machine.cores[index] ?? {}
+                                    readonly property var data_: page.cores[index] ?? {}
                                     readonly property var threads: data_.threads ?? []
                                     readonly property int thread: data_.thread ?? 0 // (0: all of them here)
                                     readonly property bool roomy: height >= coreName.height * 4.4 // (for the scale)
@@ -350,6 +381,7 @@ Item {
                                             columns: index > 0 ? 0 : 4
                                             line: page.look.line
                                             thickness: 1.7
+                                            length: page.machine.length
                                             values: coreCell.threads[index]?.values ?? []
                                             color: index > 0 || coreCell.thread > 1 ? page.secondThread : coreCell.data_.saving ? page.savingCore : page.part.color ?? "gray"
                                             filled: index === 0
@@ -379,6 +411,7 @@ Item {
                         lines: 5
                         columns: 4
                         thickness: 2.2
+                        length: page.machine.length
                         line: page.look.line
                         values: (page.lines.length > 0 ? page.lines[0].values : page.part.values) ?? []
                         peak: page.part.top ?? 100
@@ -391,6 +424,7 @@ Item {
                             visible: page.lines.length > 1
                             lines: 0
                             thickness: 2.2
+                            length: page.machine.length
                             values: page.lines[1]?.values ?? []
                             under: page.part.id === "memory" ? page.lines[0]?.values ?? [] : []
                             peak: whole.peak

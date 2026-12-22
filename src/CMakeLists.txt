@@ -9,6 +9,7 @@ add_library(sysmoncore STATIC
     gpuuse.cpp gpuuse.h
     grouping.cpp grouping.h
     hardware.cpp hardware.h
+    history.cpp history.h
     names.cpp names.h
     processcontrol.cpp processcontrol.h
     procinfo.cpp procinfo.h

@@ -27,7 +27,7 @@ Item {
     property real thickness: 1.8
     property bool filled: true
     property bool dashed
-    readonly property int length: 28 // (values in a minute, History::Length)
+    property int length: 28 // (values in a minute: History::Length, or Machine.length for the machine's own)
 
     readonly property var points: place(values)
     readonly property var ground: under.length > 0 ? place(under.slice(-values.length)) : []

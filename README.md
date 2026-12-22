@@ -18,6 +18,7 @@ which it leaves as it is. It reads the figures with KDE's own library, libksysgu
   computer has sensors for. The processor also core by core: the two
   threads of a core one over the other or each in a graph of its own, and performance (P) and efficiency (E) cores told apart where there are both.
   Disk and network have a line for each way, or one for both; the memory is what the programs use and, on it, the cache.
+  The graphs move once a second; the button beside the title makes that twice a second, or once every two.
 - **Save**, at the top: the processes as a table (CSV, all of them or the ones searched for), or the graphs as a picture.
 - **Administrator**, at the bottom left: with the password the pieces of the system can be managed too, one at a time and
   always after a question. The window does not run as root: `pkexec` starts a small helper (`src/helper.cpp`) that can

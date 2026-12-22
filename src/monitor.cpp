@@ -172,7 +172,7 @@ Monitor::Monitor(QObject *parent)
             m_refresh.start(0);
         }
     });
-    connect(&m_machine, &Machine::updated, this, &Monitor::topChanged);
+    connect(&m_machine, &Machine::chosenChanged, this, &Monitor::topChanged);
     connect(&m_admin, &Admin::stateChanged, this, [this] {
         // (a question about a piece of the system has nobody left to do what it asks)
         if (m_admin.state() == Admin::State::Off) {
@@ -316,6 +316,7 @@ void Monitor::refresh()
     buildRows();
     m_refresh.start(3000 * History::Interval);
     Q_EMIT updated();
+    Q_EMIT topChanged();
     Q_EMIT chosenChanged();
 }
 
