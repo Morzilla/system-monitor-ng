@@ -19,8 +19,33 @@ QQC2.Menu {
     property bool expandable
     property bool expanded
 
+    modal: true // (the wheel would move the list, and the menu with it)
+    dim: false
+    // what it was about is over
+    onAppChanged: if (visible && !(app.present ?? false)) close()
+    // The keys stop also on the entries that are not shown: only the others are put in.
+    property var entries: []
+    Component.onCompleted: {
+        const all = [];
+        for (let i = 0; i < count; ++i) {
+            all.push(itemAt(i));
+        }
+        entries = all;
+    }
+    onAboutToShow: {
+        while (count > 0) {
+            takeItem(0);
+        }
+        for (const entry of entries) {
+            if (entry.shown ?? true) {
+                addItem(entry);
+            }
+        }
+    }
+
     component Entry: QQC2.MenuItem {
         property bool shown: true
+        enabled: shown
         visible: shown
         height: shown ? implicitHeight : 0
     }
@@ -47,7 +72,7 @@ QQC2.Menu {
     }
     Entry {
         shown: menu.allowed
-        enabled: !menu.app.slowing
+        enabled: shown && !menu.app.slowing
         text: menu.app.slow ? menu.look.t("Normal speed", "Torna normale") : menu.look.t("Slow down", "Rallenta")
         icon.name: menu.app.slow ? "speedometer-symbolic" : "media-playback-pause-symbolic"
         onTriggered: menu.monitor.setSlow(!menu.app.slow)
@@ -74,7 +99,7 @@ QQC2.Menu {
     Entry {
         text: menu.monitor.detailed ? menu.look.t("Show its app", "Mostra la sua app") : menu.look.t("Show under Details", "Mostra in Dettagli")
         icon.name: "view-list-details-symbolic"
-        onTriggered: menu.monitor.detailed = !menu.monitor.detailed
+        onTriggered: menu.monitor.detailed ? menu.monitor.showApp() : menu.monitor.detailed = true
     }
     Entry {
         shown: menu.app.programShown ?? false

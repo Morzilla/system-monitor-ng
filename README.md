@@ -12,8 +12,14 @@ which it leaves as it is. It reads the figures with KDE's own library, libksysgu
   a smaller share of the processor when others need it (what shares its systemd unit with other programs can only be
   given a lower priority, and the panel says so), *Force close* ends it at once, after asking.
   The pieces of the system have no buttons, and the code behind them refuses too (`src/processcontrol.cpp`).
+- **The menu** (right click, the Menu key or Shift+F10) of an app or a process: the same, and which cores it may use,
+  its program's folder, its PID.
 - **Performance**: CPU, memory, disk, network and GPU, with the last minute, who uses the most, and the details the
-  computer has sensors for.
+  computer has sensors for. The processor also core by core.
+- **Administrator**, at the bottom left: with the password the pieces of the system can be managed too, one at a time and
+  always after a question. The window does not run as root: `pkexec` starts a small helper (`src/helper.cpp`) that can
+  only end, slow down or limit to some cores the process it is told, and that ends with the window. The kernel's threads
+  and the first process are refused there too. What was slowed this way goes back when it ends.
 
 Keys: Ctrl+F searches (an app, a process or a PID), the arrows move in the list and open and close its rows, Ctrl+1 and
 Ctrl+2 change page.
@@ -40,6 +46,10 @@ cmake -B build -DCMAKE_INSTALL_PREFIX=/opt/ng/system-monitor-ng
 cmake --build build
 sudo cmake --install build
 ```
+
+The administrator's button is there only if the helper and its folders belong to root. polkit reads its description from
+`/usr/share/polkit-1/actions` alone: with another prefix copy `org.ng.systemmonitor.policy` there, or the question for
+the password is in polkit's own words.
 
 It needs Qt 6.8, KDE Frameworks 6.20, libksysguard and KWayland; ksystemstats at run time.
 

@@ -306,6 +306,7 @@ void Monitor::refresh()
     updateNotice();
     watchClosing();
     watchAsked();
+    followCores();
     buildRows();
     m_refresh.start(3000 * History::Interval);
     Q_EMIT updated();
@@ -1089,6 +1090,24 @@ void Monitor::toggle(const QString &key)
     buildRows();
 }
 
+void Monitor::openGroup(Group group)
+{
+    if (group == Group::System) {
+        m_open.insert(u"group:system"_s);
+    } else {
+        m_open.remove(group == Group::App ? u"group:apps"_s : u"group:background"_s);
+    }
+}
+
+void Monitor::showApp()
+{
+    if (const auto app = m_apps.constFind(m_processes.value(m_chosen.section(u':', 1, 1).toLongLong()).app); app != m_apps.constEnd()) {
+        openGroup(app->group);
+    }
+    setDetailed(false);
+    Q_EMIT reveal(m_chosen);
+}
+
 void Monitor::showNotice(const QString &key)
 {
     const auto app = m_apps.constFind(key);
@@ -1099,11 +1118,7 @@ void Monitor::showNotice(const QString &key)
     m_detailed = false;
     m_chosen = key;
     m_open.insert(key);
-    if (app->group == Group::System) {
-        m_open.insert(u"group:system"_s);
-    } else {
-        m_open.remove(app->group == Group::App ? u"group:apps"_s : u"group:background"_s);
-    }
+    openGroup(app->group);
     buildRows(false);
     Q_EMIT viewChanged();
     Q_EMIT chosenChanged();
@@ -1784,7 +1799,7 @@ void Monitor::forgetCores()
     }
 }
 
-void Monitor::setCores(const QList<int> &cpus)
+void Monitor::setCores(const QList<int> &chosen)
 {
     if (m_coresAsked.processes.isEmpty()) {
         return;
@@ -1803,26 +1818,76 @@ void Monitor::setCores(const QList<int> &cpus)
             }
         }
     }
+    Asked all = asked;
+    all.processes = processes;
+    // (all of them: also the ones that are switched off now and may come back)
+    const auto shown = Proc::cores();
+    const bool every = std::all_of(shown.cbegin(), shown.cend(), [&chosen](const Core &core) {
+        return std::all_of(core.cpus.cbegin(), core.cpus.cend(), [&chosen](int cpu) {
+            return chosen.contains(cpu);
+        });
+    });
+    const QList<int> cpus = every ? Proc::possibleCpus() : chosen;
+    m_limited = {all, cpus, 2};
     if (asked.system) {
-        m_admin.setCpus(processes, cpus, [this, asked, cpus](ProcessControl::Outcome outcome) {
+        m_admin.setCpus(processes, cpus, [this, asked = all, cpus](ProcessControl::Outcome outcome) {
             toldCores(asked, cpus, outcome);
         });
         return;
     }
-    toldCores(asked, cpus, ProcessControl::setCpus(processes, cpus));
+    toldCores(all, cpus, ProcessControl::setCpus(processes, cpus));
+}
+
+void Monitor::followCores()
+{
+    if (m_limited.looks <= 0) {
+        return;
+    }
+    --m_limited.looks;
+    const Chosen now = targetOf(m_limited.asked.key);
+    auto &known = m_limited.asked.processes;
+    if (!now.allowed() || now.system != m_limited.asked.system || std::none_of(now.processes.cbegin(), now.processes.cend(), [&known](const ProcessId &process) {
+            return known.contains(process);
+        })) {
+        m_limited = {};
+        return;
+    }
+    QList<ProcessId> born;
+    for (const ProcessId &process : now.processes) {
+        if (!known.contains(process)) {
+            born.append(process);
+        }
+    }
+    if (born.isEmpty()) {
+        return;
+    }
+    known.append(born);
+    if (now.system) {
+        m_admin.setCpus(born, m_limited.cpus, [](ProcessControl::Outcome) {});
+    } else {
+        ProcessControl::setCpus(born, m_limited.cpus);
+    }
 }
 
 void Monitor::toldCores(const Asked &asked, const QList<int> &cpus, ProcessControl::Outcome outcome)
 {
-    const auto &cores = Proc::cores();
-    const auto used = std::count_if(cores.cbegin(), cores.cend(), [&cpus](const Core &core) {
-        return std::any_of(core.cpus.cbegin(), core.cpus.cend(), [&cpus](int cpu) {
-            return cpus.contains(cpu);
+    const auto cores = Proc::cores();
+    const auto count = [&cores](const auto &some) {
+        return std::count_if(cores.cbegin(), cores.cend(), [&some](const Core &core) {
+            return std::any_of(core.cpus.cbegin(), core.cpus.cend(), [&some](int cpu) {
+                return some.contains(cpu);
+            });
         });
-    });
+    };
+    // (the system may give fewer than asked, where some are kept for something else, and says nothing)
+    const auto used = count(ProcessControl::cpus(asked.processes));
+    if (outcome != ProcessControl::Outcome::Done) {
+        m_limited = {};
+    }
     switch (outcome) {
     case ProcessControl::Outcome::Done:
-        say(used == cores.size() ? t("%1 can use every core again.", "%1: può usare di nuovo tutti i core.").arg(asked.name)
+        say(used < count(cpus) ? t("%1: the system lets it use only %2 cores of %3.", "%1: il sistema le lascia usare solo %2 core su %3.").arg(asked.name).arg(used).arg(cores.size())
+                : used == cores.size() ? t("%1 can use every core again.", "%1: può usare di nuovo tutti i core.").arg(asked.name)
                                  : t("%1 now uses %2 cores of %3, until it is closed.", "%1: ora usa %2 core su %3, finché non si chiude.").arg(asked.name).arg(used).arg(cores.size()));
         break;
     case ProcessControl::Outcome::Gone:
@@ -1859,6 +1924,9 @@ void Monitor::copyPids() const
     const auto processes = target().processes;
     for (const ProcessId &process : processes) {
         pids.append(QString::number(process.pid));
+    }
+    if (pids.isEmpty()) {
+        return;
     }
     QGuiApplication::clipboard()->setText(pids.join(u' '));
 }

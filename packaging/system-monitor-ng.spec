@@ -34,6 +34,8 @@ BuildRequires:  cmake(KWayland)
 # (used at run time: the pages' controls, and the service that has the machine's sensors)
 Requires:       kf6-kirigami
 Requires:       ksystemstats
+# (asks for the administrator's password)
+Requires:       polkit
 Enhances:       breeze-ng
 
 %description
@@ -43,14 +45,15 @@ installed beside KDE's System Monitor without replacing it.
 - The open apps, the background and the system, each app as one row, with its
   CPU, memory, disk, network and GPU.
 - Close, slow down or force an app to close; the pieces of the system are
-  protected.
+  protected, and only the administrator can manage them, one at a time.
+- Which cores an app may use.
 - The machine's performance over the last minute, and who uses the most.
 
 %prep
 %autosetup -n system-monitor-ng-%{commit}
 
 %build
-%cmake -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
+%cmake -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DKDE_INSTALL_LIBEXECDIR=%{_libexecdir}
 %cmake_build
 
 %install
@@ -63,6 +66,8 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/org.ng.systemmonitor.
 %license LICENSES/*
 %doc README.md
 %{_bindir}/ng-system-monitor
+%{_libexecdir}/ng-system-monitor-helper
+%{_datadir}/polkit-1/actions/org.ng.systemmonitor.policy
 %{_datadir}/applications/org.ng.systemmonitor.desktop
 
 %changelog

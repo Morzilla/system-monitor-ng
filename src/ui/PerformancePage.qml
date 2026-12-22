@@ -210,13 +210,16 @@ Item {
                         GridLayout {
                             id: coreGrid
                             readonly property int count: page.machine.cores.length
+                            function leastHeight(rows) {
+                                return rows * 48 + (rows - 1) * rowSpacing;
+                            }
                             // as near as can be to cells twice as wide as high; an even number, for the pairs
                             readonly property int across: {
                                 let best = 2;
                                 let least = Infinity;
                                 for (let n = 2; n <= Math.max(2, Math.floor(coreView.availableWidth / 84)); n += 2) {
                                     const high = coreView.availableHeight / Math.ceil(count / n);
-                                    const off = Math.abs(Math.log(coreView.availableWidth / n / Math.max(1, high) / 2)) + (count % n ? 0.4 : 0) + (high < 50 ? 1 : 0); // (rather than having to scroll)
+                                    const off = Math.abs(Math.log(coreView.availableWidth / n / Math.max(1, high) / 2)) + (count % n ? 0.4 : 0) + (coreView.availableHeight < leastHeight(Math.ceil(count / n)) ? 1 : 0); // (rather than having to scroll)
                                     if (off < least) {
                                         least = off;
                                         best = n;
@@ -225,7 +228,7 @@ Item {
                                 return Math.min(best, Math.max(1, count));
                             }
                             width: coreView.availableWidth
-                            height: Math.max(coreView.availableHeight, Math.ceil(count / across) * 50)
+                            height: Math.max(coreView.availableHeight, leastHeight(Math.ceil(count / across)))
                             columns: across
                             columnSpacing: 10
                             rowSpacing: 8

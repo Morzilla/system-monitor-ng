@@ -46,7 +46,8 @@ Item {
         list.currentIndex = item.index;
         list.forceActiveFocus(Qt.MouseFocusReason);
         monitor.chosen = item.indented ? item.key : item.owner;
-        menu.expandable = item.expandable;
+        // (what the search has opened cannot be closed)
+        menu.expandable = item.expandable && !(item.expanded && monitor.query !== "");
         menu.expanded = item.expanded;
         menu.key = item.key;
         menu.popup(item, x, y);
@@ -68,6 +69,12 @@ Item {
 
     Connections {
         target: page.monitor
+        // (what is said is in the side panel)
+        function onMessageChanged() {
+            if (page.monitor.message !== "") {
+                page.folded = false;
+            }
+        }
         function onReveal(key) {
             page.show(key);
             list.forceActiveFocus();

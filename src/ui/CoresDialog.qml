@@ -127,7 +127,14 @@ QQC2.Popup {
                         Accessible.role: Accessible.CheckBox
                         Accessible.name: text
                         Accessible.checkable: true
-                        Accessible.checked: state_ > 0
+                        Accessible.checked: state_ === 2
+                        Accessible.checkStateMixed: state_ === 1
+                        onActiveFocusChanged: {
+                            if (activeFocus) {
+                                const view = scroll.contentItem;
+                                view.contentY = Math.max(Math.min(view.contentY, y), y + height - view.height);
+                            }
+                        }
                         onClicked: dialog.set(index, state_ === 2 ? 0 : 2)
                         background: Rectangle {
                             radius: 11

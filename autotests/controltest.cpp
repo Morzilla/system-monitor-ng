@@ -327,7 +327,7 @@ private Q_SLOTS:
 
     void coresOfAProcess()
     {
-        const auto &cores = Proc::cores();
+        const auto cores = Proc::cores();
         QVERIFY(!cores.isEmpty());
         if (cores.size() < 2) {
             QSKIP("one core");

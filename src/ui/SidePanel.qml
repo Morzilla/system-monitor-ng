@@ -263,7 +263,8 @@ Card {
             visible: (panel.app.system ?? false) && !panel.app.allowed && ["off", "asking"].includes(panel.monitor.admin)
             enabled: panel.monitor.admin === "off"
             icon.name: "system-lock-screen-symbolic"
-            text: panel.look.t("Manage as administrator…", "Gestisci come amministratore…")
+            text: panel.look.t("Manage as administrator…", "Come amministratore…")
+            Accessible.name: panel.look.t("Manage as administrator…", "Gestisci come amministratore…")
             onClicked: panel.monitor.startAdmin()
         }
     }

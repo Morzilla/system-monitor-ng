@@ -189,20 +189,32 @@ QList<int> numbers(const QByteArray &text)
 }
 }
 
-const QList<Core> &Proc::cores()
+QList<Core> Proc::cores()
 {
-    static const QList<Core> all = [] {
-        const QString folder = QStringLiteral("/sys/devices/system/cpu/");
-        const QList<int> saving = numbers(line(QStringLiteral("/sys/devices/cpu_atom/cpus")));
-        QMap<int, Core> byFirst; // (by its first thread, that is also the order people see everywhere)
-        const auto online = numbers(line(folder + QStringLiteral("online")));
-        for (const int cpu : online) {
-            const auto together = numbers(line(folder + QStringLiteral("cpu%1/topology/thread_siblings_list").arg(cpu)));
-            Core &core = byFirst[together.isEmpty() ? cpu : together.constFirst()];
-            core.cpus.append(cpu);
-            core.saving = saving.contains(cpu);
-        }
-        return byFirst.values();
-    }();
+    // (some computers switch cores off and on while they work)
+    static QByteArray before;
+    static QList<Core> all;
+    const QString folder = QStringLiteral("/sys/devices/system/cpu/");
+    const QByteArray now = line(folder + QStringLiteral("online"));
+    if (now == before) {
+        return all;
+    }
+    const QList<int> saving = numbers(line(QStringLiteral("/sys/devices/cpu_atom/cpus")));
+    QMap<int, Core> byFirst; // (by its first thread, that is also the order people see everywhere)
+    const auto online = numbers(now);
+    for (const int cpu : online) {
+        const auto together = numbers(line(folder + QStringLiteral("cpu%1/topology/thread_siblings_list").arg(cpu)));
+        Core &core = byFirst[together.isEmpty() ? cpu : together.constFirst()];
+        core.cpus.append(cpu);
+        core.saving = saving.contains(cpu);
+    }
+    before = now;
+    all = byFirst.values();
+    return all;
+}
+
+QList<int> Proc::possibleCpus()
+{
+    static const QList<int> all = numbers(line(QStringLiteral("/sys/devices/system/cpu/possible")));
     return all;
 }

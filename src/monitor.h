@@ -116,6 +116,8 @@ public:
     /** asks for the administrator's password, and from then on the pieces of the system can be managed too */
     Q_INVOKABLE void startAdmin();
     Q_INVOKABLE void stopAdmin();
+    /** from a process to its app, with the group it is in open */
+    Q_INVOKABLE void showApp();
     Q_INVOKABLE void copyPids() const;
     /** its program's file, in the file manager */
     Q_INVOKABLE void showProgram() const;
@@ -235,6 +237,9 @@ private:
     /** close(), or by force, for a piece of the system: always asked first */
     void askSystem(const Chosen &chosen, bool gentle);
     void endSystem();
+    /** limits also the processes that were born while the first ones were being limited */
+    void followCores();
+    void openGroup(Group group);
     void toldCores(const Asked &asked, const QList<int> &cpus, ProcessControl::Outcome outcome);
 
     KSysGuard::ProcessDataModel m_source;
@@ -287,6 +292,12 @@ private:
     QStringList m_closingUnits; // of what was forced, by path
     Asked m_asked;
     Asked m_coresAsked;
+    struct Limited {
+        Asked asked{};
+        QList<int> cpus{};
+        int looks = 0; // left
+    };
+    Limited m_limited;
     bool m_slowing = false; // systemd has not answered yet
     QElapsedTimer m_uptime;
 };

@@ -250,11 +250,8 @@ ProcessControl::Outcome ProcessControl::end(const QList<ProcessId> &asked, const
 
 ProcessControl::Outcome ProcessControl::setCpus(const QList<ProcessId> &processes, const QList<int> &cpus)
 {
-    const auto &cores = Proc::cores();
-    int most = 0;
-    for (const Core &core : cores) {
-        most = std::max(most, core.cpus.constLast() + 1);
-    }
+    const auto possible = Proc::possibleCpus();
+    const int most = possible.isEmpty() ? 0 : possible.constLast() + 1;
     for (const int cpu : cpus) {
         if (cpu < 0 || cpu >= most) {
             return Outcome::Refused;
@@ -312,9 +309,10 @@ QSet<int> ProcessControl::cpus(const QList<ProcessId> &processes)
 {
     QSet<int> all;
     CpuSet now(CpuSet::Most, {});
+    const auto cores = Proc::cores();
     for (const ProcessId &process : processes) {
         if (sched_getaffinity(pid_t(process.pid), now.size(), now.get()) == 0) {
-            for (const Core &core : Proc::cores()) {
+            for (const Core &core : cores) {
                 for (const int cpu : core.cpus) {
                     if (now.has(cpu)) {
                         all.insert(cpu);

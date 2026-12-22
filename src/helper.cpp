@@ -8,7 +8,8 @@
 // the less there is, the less can go wrong.
 //
 //   signal ID PID START term|kill
-//   slow   ID PID START          a low priority; undone by "usual", and at the end of the helper
+//   slow   ID PID START          a low priority; undone by "usual", and at the end of the helper, with what it has
+//                                started meanwhile
 //   usual  ID PID START
 //   cpus   ID PID START 0,1,2
 // Each is answered with "ID done|gone|protected|refused". START is the process's start time, from /proc/PID/stat:
@@ -20,6 +21,7 @@
 #include <csignal>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <iterator>
 #include <map>
@@ -30,6 +32,7 @@
 #include <system_error>
 #include <vector>
 
+#include <fcntl.h>
 #include <sched.h>
 #include <sys/resource.h>
 #include <sys/syscall.h>
@@ -39,10 +42,13 @@ namespace
 {
 using Pid = pid_t;
 constexpr int SlowNice = 10;
-constexpr std::size_t LongestLine = 8192;
+constexpr int MostCpus = 8192;
+constexpr std::size_t LongestLine = 65536;
 constexpr unsigned long KernelThread = 0x00200000; // PF_KTHREAD
 
 struct Stat {
+    Pid parent = 0;
+    Pid group = 0;
     unsigned long flags = 0;
     unsigned long long start = 0;
 };
@@ -59,12 +65,16 @@ std::optional<Stat> readStat(const std::string &path)
     std::istringstream rest(text.substr(close + 1));
     const std::vector<std::string> fields((std::istream_iterator<std::string>(rest)), {});
     // the state is the third field of the line and the first one here
+    constexpr std::size_t ParentField = 4 - 3;
+    constexpr std::size_t GroupField = 5 - 3;
     constexpr std::size_t FlagsField = 9 - 3;
     constexpr std::size_t StartField = 22 - 3;
     if (fields.size() <= StartField) {
         return std::nullopt;
     }
     Stat stat;
+    stat.parent = Pid(std::strtol(fields[ParentField].c_str(), nullptr, 10));
+    stat.group = Pid(std::strtol(fields[GroupField].c_str(), nullptr, 10));
     stat.flags = std::strtoul(fields[FlagsField].c_str(), nullptr, 10);
     stat.start = std::strtoull(fields[StartField].c_str(), nullptr, 10);
     return stat;
@@ -111,9 +121,12 @@ private:
 
 struct Slowed {
     unsigned long long start = 0;
+    unsigned long long since = 0; // when it was slowed, in ticks as the start times
+    bool lowered = false; // from then on a thread at SlowNice may only be born so
     std::map<Pid, std::pair<unsigned long long, int>> threads; // its start time, and the level it had
 };
 std::map<Pid, Slowed> slowed;
+int nothing = -1; // /dev/null
 
 const char *check(Pid pid, unsigned long long start)
 {
@@ -151,9 +164,17 @@ std::string sendSignal(Pid pid, unsigned long long start, const std::string &whi
     return "done";
 }
 
+unsigned long long ticksNow()
+{
+    timespec now{};
+    clock_gettime(CLOCK_BOOTTIME, &now);
+    const auto ticks = static_cast<unsigned long long>(sysconf(_SC_CLK_TCK));
+    return static_cast<unsigned long long>(now.tv_sec) * ticks + static_cast<unsigned long long>(now.tv_nsec) * ticks / 1000000000ULL;
+}
+
 // Does something to every thread, also to the ones started meanwhile.
 template<typename Act>
-std::string eachThread(Pid pid, unsigned long long start, const Act &act)
+std::string eachThread(Pid pid, unsigned long long start, const Act &act, const std::function<void()> &newLook = {})
 {
     if (const std::string found = check(pid, start); found != "done") {
         return found;
@@ -165,6 +186,9 @@ std::string eachThread(Pid pid, unsigned long long start, const Act &act)
         const auto now = readStat(folder(pid) + "/stat");
         if (!now || now->start != start) {
             break;
+        }
+        if (newLook) {
+            newLook();
         }
         bool more = false;
         for (const Pid thread : threads(pid)) {
@@ -189,8 +213,9 @@ std::string slow(Pid pid, unsigned long long start)
 {
     Slowed &one = slowed[pid];
     if (one.start != start) {
-        one = {start, {}};
+        one = {start, ticksNow(), false, {}};
     }
+    bool before = false; // whether something was lowered before this look at the threads
     const std::string found = eachThread(pid, start, [&](Pid thread) {
         errno = 0;
         const int level = getpriority(PRIO_PROCESS, id_t(thread));
@@ -203,16 +228,53 @@ std::string slow(Pid pid, unsigned long long start)
             return false;
         }
         // (asked twice, the first level is the usual one)
-        const auto before = one.threads.find(thread);
-        if (before == one.threads.end() || before->second.first != stat->start) {
+        const auto known = one.threads.find(thread);
+        const bool bornSlow = before && level == SlowNice;
+        if ((known == one.threads.end() || known->second.first != stat->start) && !bornSlow) {
             one.threads.insert_or_assign(thread, std::pair(stat->start, level));
         }
-        return level >= SlowNice || setpriority(PRIO_PROCESS, id_t(thread), SlowNice) == 0;
+        if (level >= SlowNice) {
+            return true;
+        }
+        if (setpriority(PRIO_PROCESS, id_t(thread), SlowNice) != 0) {
+            return false;
+        }
+        one.lowered = true;
+        return true;
+    }, [&] {
+        before = one.lowered;
     });
     if (one.threads.empty()) {
         slowed.erase(pid);
     }
     return found;
+}
+
+// What a slowed process has started since was born as slow as it is.
+void usualForItsOwn(Pid pid, const Slowed &one, int level)
+{
+    std::set<Pid> family{pid};
+    for (bool more = true; more;) {
+        more = false;
+        std::error_code error;
+        for (std::filesystem::directory_iterator it("/proc", error), end; !error && it != end; it.increment(error)) {
+            const Pid other = Pid(std::strtol(it->path().filename().c_str(), nullptr, 10));
+            if (other <= 1 || family.contains(other) || slowed.contains(other)) {
+                continue;
+            }
+            const auto stat = readStat(folder(other) + "/stat");
+            if (!stat || stat->start < one.since || (!family.contains(stat->parent) && !family.contains(stat->group))) {
+                continue;
+            }
+            family.insert(other);
+            more = true;
+            eachThread(other, stat->start, [&](Pid thread) {
+                errno = 0;
+                const int now = getpriority(PRIO_PROCESS, id_t(thread));
+                return errno == 0 && (now != SlowNice || setpriority(PRIO_PROCESS, id_t(thread), level) == 0);
+            });
+        }
+    }
 }
 
 std::string usual(Pid pid, unsigned long long start)
@@ -225,7 +287,7 @@ std::string usual(Pid pid, unsigned long long start)
     slowed.erase(it);
     // (one started since by a slowed thread is as slow as that: it goes back to the level of the first of them)
     const int level = one.threads.contains(pid) ? one.threads.at(pid).second : one.threads.begin()->second.second;
-    return eachThread(pid, start, [&](Pid thread) {
+    const std::string found = eachThread(pid, start, [&](Pid thread) {
         errno = 0;
         if (getpriority(PRIO_PROCESS, id_t(thread)) != SlowNice || errno) {
             return errno == 0; // somebody else has changed it since
@@ -235,26 +297,30 @@ std::string usual(Pid pid, unsigned long long start)
         const bool same = before != one.threads.end() && stat && stat->start == before->second.first;
         return setpriority(PRIO_PROCESS, id_t(thread), same ? before->second.second : level) == 0;
     });
+    if (one.lowered) {
+        usualForItsOwn(pid, one, level);
+    }
+    return found;
 }
 
 std::string setCpus(Pid pid, unsigned long long start, const std::string &list)
 {
-    const long most = sysconf(_SC_NPROCESSORS_CONF);
-    if (most <= 0 || list.empty()) {
+    if (list.empty()) {
         return "refused";
     }
-    cpu_set_t *set = CPU_ALLOC(std::size_t(most));
+    // (the kernel leaves out the ones there are not)
+    cpu_set_t *set = CPU_ALLOC(std::size_t(MostCpus));
     if (!set) {
         return "refused";
     }
-    const std::size_t size = CPU_ALLOC_SIZE(std::size_t(most));
+    const std::size_t size = CPU_ALLOC_SIZE(std::size_t(MostCpus));
     CPU_ZERO_S(size, set);
     std::string answer;
     std::istringstream parts(list);
     for (std::string part; std::getline(parts, part, ',');) {
         int cpu = -1;
         const auto [end, error] = std::from_chars(part.data(), part.data() + part.size(), cpu);
-        if (error != std::errc() || end != part.data() + part.size() || cpu < 0 || cpu >= most) {
+        if (error != std::errc() || end != part.data() + part.size() || cpu < 0 || cpu >= MostCpus) {
             answer = "refused";
             break;
         }
@@ -274,6 +340,18 @@ int main()
 {
     // (the window may be gone when the answer is written)
     std::signal(SIGPIPE, SIG_IGN);
+    // Ctrl+C in the terminal the window was started from comes here too: as if the window had closed, so that what was
+    // slowed still goes back. A flag would leave a moment, right before reading, when it is not looked at.
+    nothing = open("/dev/null", O_RDONLY | O_CLOEXEC);
+    struct sigaction over{};
+    over.sa_handler = [](int) {
+        const int error = errno;
+        dup2(nothing, STDIN_FILENO);
+        errno = error;
+    };
+    for (const int signal : {SIGINT, SIGHUP, SIGTERM}) {
+        sigaction(signal, &over, nullptr);
+    }
     std::cout << "ready" << std::endl;
     std::string line;
     for (char letter = 0; std::cin.get(letter);) {

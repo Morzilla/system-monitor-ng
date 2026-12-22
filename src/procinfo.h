@@ -41,7 +41,9 @@ struct Core {
 namespace Proc
 {
 /** the cores that are on, in order; always the same ones after the first time */
-const QList<Core> &cores();
+QList<Core> cores();
+/** also the ones that are switched off now */
+QList<int> possibleCpus();
 /** every process there is */
 QList<qint64> all();
 std::optional<ProcessStat> stat(qint64 pid);
