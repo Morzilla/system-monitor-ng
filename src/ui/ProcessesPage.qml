@@ -97,8 +97,9 @@ Item {
     readonly property bool detailed: monitor.detailed
     readonly property bool searching: monitor.query !== ""
     onDetailedChanged: {
-        list.following = true;
-        Qt.callLater(() => show(monitor.chosen));
+        // (if nobody has chosen, from the top: the one shown at the start may be anywhere)
+        list.following = monitor.picked;
+        Qt.callLater(() => monitor.picked ? show(monitor.chosen) : list.positionViewAtBeginning());
     }
     onSearchingChanged: if (!searching) Qt.callLater(() => show(monitor.chosen))
 

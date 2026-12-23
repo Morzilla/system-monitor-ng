@@ -173,6 +173,10 @@ QString Names::desktopId(const QString &idOrFile) const
     } else {
         found = m_byFile.value(idOrFile);
     }
+    if (m_known.size() > 5000) {
+        // (the units of single commands have a new name each time)
+        m_known.clear();
+    }
     m_known.insert(idOrFile, found);
     return found;
 }

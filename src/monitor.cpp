@@ -86,6 +86,7 @@ constexpr int HeavyUpdates = 4; // (about seven seconds)
 constexpr int LightUpdates = 2;
 constexpr double MemoryFull = 0.90;
 constexpr qint64 PatienceMs = 8000;
+constexpr int GoneMs = 8000; // that a row of something ended keeps its place while the list is held
 constexpr qint64 ForcedPatienceMs = 3000;
 // what no app answers for is spoken of when it is at least this much, and this part of the whole
 constexpr std::array<double, FigureCount> fullRest{3, 0, 0.5 * Format::MiB, 0.1 * Format::MiB, 3};
@@ -118,7 +119,7 @@ QString partOf(double percent)
 int partIndex(const QString &id)
 {
     static const QStringList ids{u"cpu"_s, u"memory"_s, u"disk"_s, u"network"_s, u"gpu"_s};
-    return int(ids.indexOf(id));
+    return int(ids.indexOf(id.section(u':', 0, 0))); // (a second graphics card is "gpu:1")
 }
 
 QString processKey(const ProcessFacts &facts)
@@ -135,6 +136,12 @@ void Monitor::Figures::add(const Figures &other)
             known[i] = true;
         }
         partial[i] = partial[i] || other.partial[i] || !other.known[i];
+    }
+    for (auto it = other.engines.cbegin(); it != other.engines.cend(); ++it) {
+        engines[it.key()] += *it;
+    }
+    if (!engines.isEmpty()) {
+        value[Gpu] = *std::max_element(engines.cbegin(), engines.cend());
     }
 }
 
@@ -224,12 +231,15 @@ bool Monitor::eventFilter(QObject *watched, QEvent *event)
 {
     if (watched == m_window && event->type() == QEvent::Expose) {
         // (the window sees the event only after this)
-        QTimer::singleShot(0, this, [this] {
-            // (what was asked to close is followed to its end)
-            setResting(m_window && !m_window->isExposed() && m_closing.isEmpty());
-        });
+        QTimer::singleShot(0, this, &Monitor::restUnseen);
     }
     return QObject::eventFilter(watched, event);
+}
+
+void Monitor::restUnseen()
+{
+    // (what was asked to close is followed to its end)
+    setResting(m_window && !m_window->isExposed() && m_closing.isEmpty());
 }
 
 // Minimised, or wholly out of sight: nobody reads the figures, and reading them costs.
@@ -310,7 +320,13 @@ void Monitor::refresh()
     m_machine.tick(int(m_processes.size()));
     updateRest();
     updateNotice();
-    watchClosing();
+    if (!m_closing.isEmpty()) {
+        watchClosing();
+        if (m_closing.isEmpty()) {
+            // (it was only kept awake by this)
+            QTimer::singleShot(0, this, &Monitor::restUnseen);
+        }
+    }
     watchAsked();
     followCores();
     buildRows();
@@ -329,7 +345,7 @@ void Monitor::readProcesses(double elapsed)
     const auto read = [this, &column](int row, Column which) {
         return column[which] < 0 ? QVariant() : m_source.data(m_source.index(row, column[which]), ProcessDataModel::Value);
     };
-    const double whole = elapsed * Proc::ticksPerSecond() * std::max(1, QThread::idealThreadCount()) / 100;
+    const double whole = elapsed * Proc::ticksPerSecond() * std::max(1L, sysconf(_SC_NPROCESSORS_ONLN)) / 100; // (not the ones this program may use)
     const qint64 self = QCoreApplication::applicationPid();
     const double uptime = Proc::uptime();
 
@@ -415,7 +431,11 @@ void Monitor::readProcesses(double elapsed)
         p.figures.value[Network] = read(row, ReceivedColumn).toDouble() + read(row, SentColumn).toDouble();
         // (a program opens the graphics card when it starts, or hardly ever)
         const bool search = p.age < 4 || (p.age + pid) % 12 == 0;
-        p.figures.value[Gpu] = std::max(read(row, GpuColumn).toDouble(), p.readable ? m_gpuUse.read(pid, startTime, search) : 0);
+        p.figures.engines = p.readable ? m_gpuUse.read(pid, startTime, search) : QHash<QByteArray, double>();
+        if (const double told = read(row, GpuColumn).toDouble(); told > 0) {
+            p.figures.engines.insert("nvidia", told);
+        }
+        p.figures.value[Gpu] = p.figures.engines.isEmpty() ? 0 : *std::max_element(p.figures.engines.cbegin(), p.figures.engines.cend());
         gpuSeen = gpuSeen || p.figures.value[Gpu] > 0 || read(row, GpuMemoryColumn).toDouble() > 0;
     }
     m_processes.removeIf([&present](const auto &item) {
@@ -552,6 +572,10 @@ void Monitor::makeApps()
                 app.apart.clear();
                 app.figures = Figures();
                 app.compilers = 0;
+                // (it may have been seen while it was still its launcher)
+                if (app.leader == f.pid && p.age < 5) {
+                    app.info = m_names.describe(place.key, p.name);
+                }
             } else {
                 app.key = place.key;
                 app.info = m_names.describe(place.key, p.name);
@@ -596,6 +620,11 @@ void Monitor::makeApps()
         }
     }
     m_apps = apps;
+    if (m_updates % 200 == 0) {
+        m_order.removeIf([this](const auto &item) {
+            return item.key().contains(u':') && !item.key().startsWith("group:"_L1) && !m_apps.contains(item.key());
+        });
+    }
 
     if (m_chosen.isEmpty() && ready()) {
         // the heaviest open app, or if none is open the heaviest of all
@@ -608,6 +637,7 @@ void Monitor::makeApps()
         }
         if (best) {
             m_chosen = best->key;
+            m_picked = false;
         }
     }
 }
@@ -620,12 +650,11 @@ void Monitor::updateRest()
     if (!ready()) {
         return;
     }
-    std::array<double, FigureCount> sum{};
+    Figures all;
     for (const App &app : std::as_const(m_apps)) {
-        for (int i = 0; i < FigureCount; ++i) {
-            sum[i] += app.figures.value[i];
-        }
+        all.add(app.figures);
     }
+    const auto &sum = all.value;
     const std::array<std::optional<double>, FigureCount> whole{m_machine.cpu(), std::nullopt, m_machine.disk(), m_machine.network(), m_machine.gpu()};
     for (int i = 0; i < FigureCount; ++i) {
         QList<double> &gaps = m_gaps[i];
@@ -777,14 +806,29 @@ QStringList Monitor::arrange(const QString &scope, QList<Item> items, bool still
     }
     QStringList &before = m_order[scope];
     if (still && m_held && !before.isEmpty()) {
-        // Everything stays where it was, also what has ended; what is new goes to the end.
+        // Everything stays where it was, also what has ended. What is new takes the place of what ended a while ago, or
+        // else goes to the end: with the pointer left there while something is compiled, it would never stop growing.
         const QSet<QString> now(order.cbegin(), order.cend());
+        const QSet<QString> old(before.cbegin(), before.cend());
+        QStringList fresh;
+        std::copy_if(order.cbegin(), order.cend(), std::back_inserter(fresh), [&old](const QString &key) {
+            return !old.contains(key);
+        });
         QStringList same;
         QSet<QString> kept;
         for (const QString &key : std::as_const(before)) {
-            if (now.contains(key) || (!alive.contains(key) && m_lastRows.contains(key))) {
+            if (now.contains(key)) {
                 same.append(key);
                 kept.insert(key);
+            } else if (!alive.contains(key) && m_lastRows.contains(key)) {
+                const auto since = m_goneSince.tryEmplace(key, m_uptime.elapsed()).iterator;
+                if (!fresh.isEmpty() && m_uptime.elapsed() - *since > GoneMs) {
+                    m_goneSince.erase(since);
+                    same.append(fresh.takeFirst());
+                    kept.insert(same.constLast());
+                } else {
+                    same.append(key);
+                }
             }
         }
         for (const QString &key : std::as_const(order)) {
@@ -1096,6 +1140,7 @@ void Monitor::setHeld(bool held)
         return;
     }
     m_held = held;
+    m_goneSince.clear();
     if (!held) {
         buildRows();
     }
@@ -1137,6 +1182,7 @@ void Monitor::showNotice(const QString &key)
     m_query.clear();
     m_detailed = false;
     m_chosen = key;
+    m_picked = true;
     m_open.insert(key);
     openGroup(app->group);
     buildRows(false);
@@ -1150,8 +1196,14 @@ QString Monitor::chosen() const
     return m_chosen;
 }
 
+bool Monitor::picked() const
+{
+    return m_picked;
+}
+
 void Monitor::setChosen(const QString &key)
 {
+    m_picked = !key.isEmpty();
     if (m_chosen != key) {
         m_chosen = key;
         say({});

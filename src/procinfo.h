@@ -37,6 +37,7 @@ struct Core {
     QList<int> cpus;
     bool saving = false; // one of the small ones, of a processor that has two kinds
     QString name{}; // "1", or "P1" and "E1" where there are two kinds, as Intel calls them
+    bool operator==(const Core &other) const = default;
 };
 
 namespace Proc
@@ -45,6 +46,9 @@ namespace Proc
 QList<Core> cores();
 /** for the tests: another computer's /sys/devices */
 void setDevicesFolder(const QString &folder);
+/** where the disks and partitions are, each once, from the text of /proc/self/mountinfo: not what is only an image or a
+    piece of memory */
+QStringList mountPoints(const QByteArray &mountinfo);
 /** also the ones that are switched off now */
 QList<int> possibleCpus();
 /** every process there is */

@@ -8,6 +8,7 @@
 
 #include "hardware.h"
 #include "history.h"
+#include "procinfo.h"
 
 #include <QList>
 #include <QObject>
@@ -46,9 +47,9 @@ class Machine : public QObject
         kinds. "thread" is 1 or 2 where a core's threads have a graph each, or else 0 */
     Q_PROPERTY(QVariantList cores READ cores NOTIFY updated)
     /** what the makers call a core doing two things at a time: "Hyper-Threading", "SMT", or empty if it does not */
-    Q_PROPERTY(QString twoThreads READ twoThreads CONSTANT)
+    Q_PROPERTY(QString twoThreads READ twoThreads NOTIFY updated)
     /** there are big cores and saving ones */
-    Q_PROPERTY(bool twoKinds READ twoKinds CONSTANT)
+    Q_PROPERTY(bool twoKinds READ twoKinds NOTIFY updated)
     /** the chosen part's graph has a line for each way (reading and writing, receiving and sending), or one for both */
     Q_PROPERTY(bool separate READ separate WRITE setSeparate NOTIFY updated)
     /** milliseconds between two values of the graphs, one of Paces. The list of the processes has its own clock */
@@ -128,6 +129,7 @@ private:
         };
         QList<Part> parts{};
         bool separate = true;
+        QString device{}; // of a graphics card: "gpu/gpu0"
     };
 
     struct Thread {
@@ -146,7 +148,15 @@ private:
 
     void look();
     void sensorsFound(const QStringList &ids);
-    QString networkSignature() const;
+    /** the sensors there always are */
+    void wantUsual();
+    void makeCores();
+    void findCards(const QSet<QString> &all, QStringList devices);
+    /** the service with the sensors has gone, or come (again): all of them are asked for anew */
+    void askAgain();
+    QString deviceSignature() const;
+    /** it has been measured long enough since it was last asked for */
+    bool fresh(const QString &id) const;
     std::optional<double> value(const QString &id, Over over = Over::Graph) const;
     std::optional<double> sum(const QStringList &ids, Over over = Over::Graph) const;
     std::optional<double> warm(const QString &id) const;
@@ -170,11 +180,18 @@ private:
     QStringList m_diskReads, m_diskWrites, m_downloads, m_uploads, m_received, m_sent;
     QString m_wifi; // the wireless device's sensors, if there is one
     QString m_diskHeat;
-    QString m_gpu; // "gpu/gpu0"
+    QString m_gpu; // "gpu/gpu0", the first one
     QString m_signature;
     QString m_chosen;
     QString m_cpuModel;
+    struct Storage {
+        double total = 0;
+        double used = 0;
+        double free = 0;
+    } m_storage;
+    QList<Core> m_known; // the cores the graphs are of
     QTimer m_draw;
+    QTimer m_askAgain;
     int m_pace = 1000;
     int m_cores = 0;
     int m_threads = 0;

@@ -30,13 +30,13 @@ class GpuUse
 public:
     /** empty when the driver does not tell */
     static std::optional<GpuClient> parse(const QByteArray &fdinfo);
-    /** the share of its busiest engine between two readings @p nanoseconds apart, in percent */
-    static double share(const QHash<QByteArray, GpuClient> &before, const QHash<QByteArray, GpuClient> &now, double nanoseconds);
+    /** how busy it kept each engine between two readings @p nanoseconds apart, in percent, by device and engine */
+    static QHash<QByteArray, double> shares(const QHash<QByteArray, GpuClient> &before, const QHash<QByteArray, GpuClient> &now, double nanoseconds);
 
     /** a new round: the time of the readings that follow */
     void begin();
     /** the use since the round before; @p search whether to look for devices it may have opened since */
-    double read(qint64 pid, qint64 startTime, bool search);
+    QHash<QByteArray, double> read(qint64 pid, qint64 startTime, bool search);
     void end();
 
     /** the driver has told of someone, at least once */

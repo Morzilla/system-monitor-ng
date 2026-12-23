@@ -35,6 +35,7 @@ BuildRequires:  cmake(KWayland)
 BuildRequires:  pkgconfig(libudev)
 # (used at run time: the pages' controls, and the service that has the machine's sensors)
 Requires:       kf6-kirigami
+Requires:       kf6-qqc2-desktop-style
 Requires:       ksystemstats
 # (asks for the administrator's password)
 Requires:       polkit

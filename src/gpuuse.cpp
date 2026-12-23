@@ -76,7 +76,7 @@ std::optional<GpuClient> GpuUse::parse(const QByteArray &fdinfo)
     return client;
 }
 
-double GpuUse::share(const QHash<QByteArray, GpuClient> &before, const QHash<QByteArray, GpuClient> &now, double nanoseconds)
+QHash<QByteArray, double> GpuUse::shares(const QHash<QByteArray, GpuClient> &before, const QHash<QByteArray, GpuClient> &now, double nanoseconds)
 {
     QHash<QByteArray, double> engines; // of all its clients
     for (const GpuClient &client : now) {
@@ -84,15 +84,20 @@ double GpuUse::share(const QHash<QByteArray, GpuClient> &before, const QHash<QBy
         if (old == before.constEnd()) {
             continue;
         }
+        // (two cards have engines of the same names)
+        const QByteArray device = client.id.left(client.id.lastIndexOf('/') + 1);
         for (auto it = client.engines.cbegin(); it != client.engines.cend(); ++it) {
             const auto was = old->engines.value(it.key());
             const double time = it->total > 0 ? it->total - was.total : nanoseconds;
             if (time > 0) {
-                engines[it.key()] += std::max(0.0, it->busy - was.busy) / time * 100;
+                engines[device + it.key()] += std::max(0.0, it->busy - was.busy) / time * 100;
             }
         }
     }
-    return engines.isEmpty() ? 0 : std::min(100.0, *std::max_element(engines.cbegin(), engines.cend()));
+    for (double &one : engines) {
+        one = std::min(100.0, one);
+    }
+    return engines;
 }
 
 void GpuUse::begin()
@@ -105,7 +110,7 @@ void GpuUse::begin()
     }
 }
 
-double GpuUse::read(qint64 pid, qint64 startTime, bool search)
+QHash<QByteArray, double> GpuUse::read(qint64 pid, qint64 startTime, bool search)
 {
     auto it = m_holders.find(pid);
     if (it != m_holders.end() && it->startTime != startTime) {
@@ -118,7 +123,7 @@ double GpuUse::read(qint64 pid, qint64 startTime, bool search)
             if (it != m_holders.end()) {
                 m_holders.erase(it);
             }
-            return 0;
+            return {};
         }
         if (it == m_holders.end()) {
             it = m_holders.insert(pid, Holder());
@@ -127,7 +132,7 @@ double GpuUse::read(qint64 pid, qint64 startTime, bool search)
         it->files = files;
     }
     if (it == m_holders.end()) {
-        return 0;
+        return {};
     }
     it->seen = true;
     QHash<QByteArray, GpuClient> clients;
@@ -142,7 +147,7 @@ double GpuUse::read(qint64 pid, qint64 startTime, bool search)
         }
     }
     const double now = double(m_clock.nsecsElapsed());
-    const double used = it->at > 0 ? share(it->clients, clients, now - it->at) : 0;
+    const auto used = it->at > 0 ? shares(it->clients, clients, now - it->at) : QHash<QByteArray, double>();
     it->clients = clients;
     it->at = now;
     return used;

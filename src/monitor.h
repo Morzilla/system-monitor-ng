@@ -48,6 +48,8 @@ class Monitor : public QObject
     /** the pointer is over the list: nothing may move under it */
     Q_PROPERTY(bool held READ held WRITE setHeld NOTIFY viewChanged)
     Q_PROPERTY(QString chosen READ chosen WRITE setChosen NOTIFY chosenChanged)
+    /** chosen by who looks, and not the heaviest one that is shown at the start */
+    Q_PROPERTY(bool picked READ picked NOTIFY chosenChanged)
     Q_PROPERTY(QVariantMap details READ details NOTIFY chosenChanged)
     Q_PROPERTY(QStringList totals READ totals NOTIFY updated)
     /** for each column whether the system tells it */
@@ -84,6 +86,7 @@ public:
     bool held() const;
     void setHeld(bool held);
     QString chosen() const;
+    bool picked() const;
     void setChosen(const QString &key);
     QVariantMap details() const;
     QStringList totals() const;
@@ -152,6 +155,8 @@ private:
         std::array<double, FigureCount> value{};
         std::array<bool, FigureCount> known{}; // some of it, for an app
         std::array<bool, FigureCount> partial{}; // some of it is not known: there may be more
+        // of the graphics card: two processes that keep different engines busy do not add up
+        QHash<QByteArray, double> engines{};
         void add(const Figures &other);
     };
     struct Process {
@@ -230,6 +235,8 @@ private:
     void watchAsked();
     void updateRest();
     void setResting(bool resting);
+    /** rests if nobody can see the window */
+    void restUnseen();
     bool raise(const QList<ProcessControl::ThreadNice> &threads);
     /** below it a figure is shown as a dash */
     static double least(int figure);
@@ -285,6 +292,7 @@ private:
     QHash<QString, App> m_apps;
     QHash<QString, Row> m_lastRows;
     QHash<QString, QStringList> m_order;
+    QHash<QString, qint64> m_goneSince; // while the list is held
     QSet<QString> m_open;
 
     bool m_detailed = false;
@@ -293,6 +301,7 @@ private:
     bool m_sortAscending = false;
     bool m_held = false;
     QString m_chosen;
+    bool m_picked = false;
     QVariantMap m_notice;
     QString m_message;
 

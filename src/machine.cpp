@@ -14,7 +14,10 @@
 #include <KConfigGroup>
 #include <KSharedConfig>
 
+#include <QDBusConnection>
+#include <QDBusServiceWatcher>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QRegularExpression>
 #include <QSet>
@@ -36,10 +39,11 @@ struct Machine::Metric {
         : sensor(id)
         , mean(id.endsWith("/usage"_L1) || id.endsWith("/read"_L1) || id.endsWith("/write"_L1) || id.endsWith("/download"_L1) || id.endsWith("/upload"_L1))
     {
+        since.start();
         QObject::connect(&sensor, &Sensor::valueChanged, &sensor, [this] {
             bool ok = false;
             const double value = sensor.value().toDouble(&ok);
-            if (ok) {
+            if (ok && fresh()) {
                 for (Mean &one : means) {
                     one.total += value;
                     ++one.count;
@@ -47,27 +51,59 @@ struct Machine::Metric {
             }
         });
     }
+    // Asked for again after a pause it first says nothing, and then one mean over all the pause: neither is of now.
+    void enable(bool enabled)
+    {
+        if (on == enabled) {
+            return;
+        }
+        on = enabled;
+        if (enabled) {
+            since.start();
+            for (Mean &one : means) {
+                one.total = 0;
+                one.count = 0;
+            }
+        }
+        sensor.setEnabled(enabled);
+    }
+    bool fresh() const
+    {
+        return on && since.hasExpired(mean ? 1250 : 700);
+    }
     void settle(Over over)
     {
+        if (!fresh() || !answers()) {
+            return;
+        }
         // (it only speaks when the value changes: silence means the last one still holds)
         Mean &one = means[size_t(over)];
         one.figure = mean && one.count > 0 ? one.total / one.count : sensor.value().toDouble();
+        one.known = true;
         one.total = 0;
         one.count = 0;
     }
-    bool ready() const
+    bool answers() const
     {
         return sensor.status() == Sensor::Status::Ready && sensor.value().isValid();
+    }
+    // (after a pause the last figure holds until there is a new one)
+    bool ready(Over over) const
+    {
+        return means[size_t(over)].known && answers();
     }
     struct Mean {
         double total = 0;
         int count = 0;
         double figure = 0;
+        bool known = false;
     };
     Sensor sensor;
     const bool mean;
     std::array<Mean, 2> means{};
     bool onlyDetailed = false;
+    bool on = true; // (as a Sensor is made)
+    QElapsedTimer since;
 };
 
 namespace
@@ -163,25 +199,8 @@ Machine::Machine(QObject *parent)
     };
     m_chosen = u"cpu"_s;
 
-    want(u"cpu/all/usage"_s);
-    want(u"cpu/all/averageFrequency"_s, true);
-    want(u"cpu/all/averageTemperature"_s, true);
-    want(u"cpu/loadaverages/loadaverage1"_s, true);
-    want(u"memory/physical/used"_s);
-    want(u"memory/physical/total"_s);
-    want(u"memory/physical/cache"_s, true);
-    want(u"memory/swap/used"_s, true);
-    want(u"memory/swap/total"_s, true);
-    const auto all = Proc::cores();
-    for (const Core &core : all) {
-        CoreUse use{.name = u"Core %1"_s.arg(core.name), .saving = core.saving};
-        for (const int cpu : core.cpus) {
-            use.threads.append(int(m_cpuThreads.size()));
-            m_cpuThreads.append({.sensor = u"cpu/cpu%1/usage"_s.arg(cpu)});
-            want(m_cpuThreads.constLast().sensor, true);
-        }
-        m_coreUse.append(use);
-    }
+    makeCores();
+    wantUsual();
     card(u"cpu"_s)->hardware = {.brief = briefCpu(m_cpuModel), .full = m_cpuModel};
     card(u"memory"_s)->hardware = Hardware::memory();
     card(u"disk"_s)->hardware = Hardware::disk();
@@ -196,11 +215,68 @@ Machine::Machine(QObject *parent)
     m_draw.setTimerType(Qt::PreciseTimer);
     connect(&m_draw, &QTimer::timeout, this, &Machine::draw);
     m_draw.start(m_pace);
-    m_signature = networkSignature();
+    m_signature = deviceSignature();
     look();
+
+    m_askAgain.setSingleShot(true);
+    connect(&m_askAgain, &QTimer::timeout, this, [this] {
+        if (!value(u"cpu/all/usage"_s)) {
+            askAgain();
+        }
+    });
+    auto *watcher = new QDBusServiceWatcher(u"org.kde.ksystemstats1"_s, QDBusConnection::sessionBus(), QDBusServiceWatcher::WatchForOwnerChange, this);
+    connect(watcher, &QDBusServiceWatcher::serviceOwnerChanged, this, [this](const QString &, const QString &before, const QString &) {
+        if (!before.isEmpty() || m_metrics.empty()) {
+            m_metrics.clear(); // (what it said last is not how things are)
+            m_ticks = 0;
+            m_askAgain.start(700);
+        } else if (!value(u"cpu/all/usage"_s)) {
+            // (it was this program that called it, and is waiting for its answer; or it came by itself, and has to be asked)
+            m_askAgain.start(2500);
+        }
+    });
 }
 
 Machine::~Machine() = default;
+
+void Machine::askAgain()
+{
+    m_metrics.clear();
+    m_startAgain = true;
+    wantUsual();
+    look(); // (which also has it started, if it is not running)
+}
+
+void Machine::wantUsual()
+{
+    want(u"cpu/all/usage"_s);
+    want(u"cpu/all/averageFrequency"_s, true);
+    want(u"cpu/all/averageTemperature"_s, true);
+    want(u"cpu/loadaverages/loadaverage1"_s, true);
+    want(u"memory/physical/used"_s);
+    want(u"memory/physical/total"_s);
+    want(u"memory/physical/cache"_s, true);
+    want(u"memory/swap/used"_s, true);
+    want(u"memory/swap/total"_s, true);
+    for (const Thread &thread : std::as_const(m_cpuThreads)) {
+        want(thread.sensor, true);
+    }
+}
+
+void Machine::makeCores()
+{
+    m_known = Proc::cores();
+    m_cpuThreads.clear();
+    m_coreUse.clear();
+    for (const Core &core : std::as_const(m_known)) {
+        CoreUse use{.name = u"Core %1"_s.arg(core.name), .saving = core.saving};
+        for (const int cpu : core.cpus) {
+            use.threads.append(int(m_cpuThreads.size()));
+            m_cpuThreads.append({.sensor = u"cpu/cpu%1/usage"_s.arg(cpu), .history = History(length())});
+        }
+        m_coreUse.append(use);
+    }
+}
 
 void Machine::want(const QString &id, bool onlyDetailed)
 {
@@ -209,7 +285,7 @@ void Machine::want(const QString &id, bool onlyDetailed)
     }
     auto metric = std::make_unique<Metric>(id);
     metric->onlyDetailed = onlyDetailed;
-    metric->sensor.setEnabled(!m_resting && (!onlyDetailed || m_detailed));
+    metric->enable(!m_resting && (!onlyDetailed || m_detailed));
     m_metrics.emplace(id, std::move(metric));
 }
 
@@ -265,11 +341,11 @@ void Machine::sensorsFound(const QStringList &ids)
         inUse = m_downloads.constFirst().section(u'/', 1, 1);
     }
     m_networkCard = inUse.isEmpty() ? Hardware::Name() : Hardware::network(inUse);
-    m_gpu.clear();
+    QStringList graphics;
     m_diskHeat.clear();
     for (const QString &id : ids) {
-        if (id.startsWith("gpu/gpu"_L1) && id.endsWith("/usage"_L1) && (m_gpu.isEmpty() || id < m_gpu)) {
-            m_gpu = id.section(u'/', 0, 1);
+        if (id.startsWith("gpu/gpu"_L1) && id.endsWith("/usage"_L1)) {
+            graphics.append(id.section(u'/', 0, 1));
         } else if (id.startsWith("lmsensors/nvme"_L1) && id.endsWith("/temp1"_L1) && m_diskHeat.isEmpty()) {
             m_diskHeat = id;
         }
@@ -292,14 +368,7 @@ void Machine::sensorsFound(const QStringList &ids)
     if (!m_diskHeat.isEmpty()) {
         want(m_diskHeat, true);
     }
-    if (!m_gpu.isEmpty()) {
-        want(m_gpu + u"/usage"_s);
-        for (const QString &name : {u"name"_s, u"usedVram"_s, u"totalVram"_s, u"temperature"_s, u"coreFrequency"_s}) {
-            if (all.contains(m_gpu + u'/' + name)) {
-                want(m_gpu + u'/' + name, true);
-            }
-        }
-    }
+    findCards(all, graphics);
     // (a device that went away and came back has new sensors under the old names)
     std::erase_if(m_metrics, [&all](const auto &item) {
         const auto status = item.second->sensor.status();
@@ -307,9 +376,40 @@ void Machine::sensorsFound(const QStringList &ids)
     });
 }
 
-QString Machine::networkSignature() const
+// The first graphics card is always measured. The others, of a laptop with two say, only while the page is open: asking
+// a sleeping one how it is would keep it awake.
+void Machine::findCards(const QSet<QString> &all, QStringList devices)
 {
-    QString signature;
+    std::sort(devices.begin(), devices.end());
+    m_gpu = devices.value(0);
+    card(u"gpu"_s)->device = m_gpu;
+    m_cards.removeIf([&devices](const Card &c) {
+        return c.id.startsWith("gpu:"_L1) && !devices.mid(1).contains(c.device);
+    });
+    for (qsizetype i = 0; i < devices.size(); ++i) {
+        const QString &device = devices[i];
+        want(device + u"/usage"_s, i > 0);
+        for (const QString &name : {u"name"_s, u"usedVram"_s, u"totalVram"_s, u"temperature"_s, u"coreFrequency"_s}) {
+            if (all.contains(device + u'/' + name)) {
+                want(device + u'/' + name, true);
+            }
+        }
+        if (i > 0 && std::none_of(m_cards.cbegin(), m_cards.cend(), [&device](const Card &c) {
+                return c.device == device;
+            })) {
+            const QString number = device.mid(7); // (of "gpu/gpu1")
+            m_cards.append({.id = u"gpu:"_s + number, .name = u"GPU %1"_s.arg(number.toInt() + 1), .title = t("Graphics card", "Scheda grafica"), .color = u"#b0563f"_s, .history = History(length()), .device = device});
+        }
+    }
+    if (!card(m_chosen)) {
+        setChosen(u"cpu"_s);
+    }
+}
+
+QString Machine::deviceSignature() const
+{
+    // (also a disk that is plugged in)
+    QString signature = QDir(u"/sys/block"_s).entryList(QDir::Dirs | QDir::NoDotAndDotDot).join(u' ') + u'\n';
     const QDir folder(u"/sys/class/net"_s);
     const auto names = folder.entryList(QDir::Dirs | QDir::NoDotAndDotDot);
     for (const QString &name : names) {
@@ -322,10 +422,16 @@ QString Machine::networkSignature() const
 std::optional<double> Machine::value(const QString &id, Over over) const
 {
     const auto it = m_metrics.find(id);
-    if (it == m_metrics.end() || !it->second->ready()) {
+    if (it == m_metrics.end() || !it->second->ready(over)) {
         return std::nullopt;
     }
     return it->second->means[size_t(over)].figure;
+}
+
+bool Machine::fresh(const QString &id) const
+{
+    const auto it = m_metrics.find(id);
+    return it != m_metrics.end() && it->second->fresh();
 }
 
 std::optional<double> Machine::sum(const QStringList &ids, Over over) const
@@ -349,7 +455,7 @@ std::optional<double> Machine::warm(const QString &id) const
 QString Machine::text(const QString &id) const
 {
     const auto it = m_metrics.find(id);
-    return it != m_metrics.end() && it->second->ready() ? it->second->sensor.value().toString() : QString();
+    return it != m_metrics.end() && it->second->answers() ? it->second->sensor.value().toString() : QString();
 }
 
 void Machine::setResting(bool resting)
@@ -362,7 +468,7 @@ void Machine::setResting(bool resting)
         m_draw.start(m_pace);
     }
     for (const auto &item : m_metrics) {
-        item.second->sensor.setEnabled(!resting && (!item.second->onlyDetailed || m_detailed));
+        item.second->enable(!resting && (!item.second->onlyDetailed || m_detailed));
     }
 }
 
@@ -413,7 +519,16 @@ std::optional<double> Machine::network(Over over) const
 
 std::optional<double> Machine::gpu(Over over) const
 {
-    return m_gpu.isEmpty() ? std::nullopt : value(m_gpu + u"/usage"_s, over);
+    // (the busiest, as for the apps)
+    std::optional<double> most;
+    for (const Card &c : m_cards) {
+        if (!c.device.isEmpty() && (c.device == m_gpu || fresh(c.device + u"/usage"_s))) {
+            if (const auto one = value(c.device + u"/usage"_s, over)) {
+                most = std::max(most.value_or(0), *one);
+            }
+        }
+    }
+    return most;
 }
 
 void Machine::tick(int processCount)
@@ -424,13 +539,21 @@ void Machine::tick(int processCount)
         item.second->settle(Over::List);
     }
     // a cable plugged in, a Wi-Fi network joined: its sensors come a moment later
-    if (const QString now = networkSignature(); now != m_signature) {
+    if (const QString now = deviceSignature(); now != m_signature) {
         m_signature = now;
         m_lookAgain = 3;
     }
     if (m_lookAgain > 0) {
         --m_lookAgain;
         look();
+    } else if (m_ticks % 20 == 0 && silent()) {
+        askAgain();
+    }
+    // some computers switch cores off and on while they work
+    if (const auto now = Proc::cores(); now != m_known) {
+        makeCores();
+        m_threads = int(m_cpuThreads.size());
+        wantUsual();
     }
     Q_EMIT updated();
 }
@@ -473,8 +596,20 @@ void Machine::updateCards()
         m_startAgain = false;
         startAgain();
     }
+    m_storage = {};
+    QFile mounts(u"/proc/self/mountinfo"_s);
+    QStringList points = mounts.open(QIODevice::ReadOnly) ? Proc::mountPoints(mounts.readAll()) : QStringList();
+    if (points.isEmpty()) {
+        points.append(u"/"_s);
+    }
+    for (const QString &point : std::as_const(points)) {
+        const QStorageInfo info(point);
+        m_storage.total += double(info.bytesTotal());
+        m_storage.used += double(info.bytesTotal() - info.bytesFree());
+        m_storage.free += double(info.bytesAvailable());
+    }
     for (Thread &thread : m_cpuThreads) {
-        const auto figure = m_detailed ? value(thread.sensor) : std::nullopt;
+        const auto figure = m_detailed && fresh(thread.sensor) ? value(thread.sensor) : std::nullopt;
         thread.ready = figure.has_value();
         thread.value = figure.value_or(0);
         thread.now = figure ? Format::number(*figure, 0) + u'%' : u"…"_s;
@@ -482,22 +617,24 @@ void Machine::updateCards()
             thread.history.add(*figure);
         }
     }
-    const auto show = [this](const QString &id, const std::optional<double> &figure, const QString &now, const QString &sub) {
+    // (the last figure from before a pause is not one of this minute)
+    const bool now = fresh(u"cpu/all/usage"_s);
+    const auto show = [this, now](const QString &id, const std::optional<double> &figure, const QString &shown, const QString &sub) {
         Card *c = card(id);
         c->ready = figure.has_value();
-        if (figure) {
+        if (figure && now) {
             c->history.add(*figure);
         }
         // (not measured is not zero)
-        c->now = figure ? now : u"…"_s;
+        c->now = figure ? shown : u"…"_s;
         c->sub = figure ? sub : QString();
         return c;
     };
 
-    const auto part = [this](const QString &id, int which, const std::optional<double> &figure, const QString &now) {
+    const auto part = [this, now](const QString &id, int which, const std::optional<double> &figure, const QString &shown) {
         Card::Part &p = card(id)->parts[which];
-        p.now = figure ? now : u"…"_s;
-        if (figure) {
+        p.now = figure ? shown : u"…"_s;
+        if (figure && now) {
             p.history.add(*figure);
         }
     };
@@ -525,9 +662,8 @@ void Machine::updateCards()
     }
 
     const auto disk = this->disk(Over::Graph);
-    const QStorageInfo root = QStorageInfo::root();
-    c = show(u"disk"_s, disk, Format::speed(disk.value_or(0)), t("%1 used", "%1 occupati").arg(Format::size(double(root.bytesTotal() - root.bytesFree()))));
-    c->model = t("%1 in all", "%1 in tutto").arg(Format::size(double(root.bytesTotal())));
+    c = show(u"disk"_s, disk, Format::speed(disk.value_or(0)), t("%1 used", "%1 occupati").arg(Format::size(m_storage.used)));
+    c->model = t("%1 in all", "%1 in tutto").arg(Format::size(m_storage.total));
 
     const auto read = sum(m_diskReads);
     const auto written = sum(m_diskWrites);
@@ -550,11 +686,17 @@ void Machine::updateCards()
         rate->top = rateTop(values.isEmpty() ? 0 : *std::max_element(values.cbegin(), values.cend()));
     }
 
-    const auto gpu = this->gpu(Over::Graph);
-    const auto video = value(m_gpu + u"/usedVram"_s);
-    c = show(u"gpu"_s, gpu, Format::number(gpu.value_or(0), 0) + u'%', video ? t("%1 used", "%1 usati").arg(Format::size(*video)) : QString());
-    c->model = shortGpu(text(m_gpu + u"/name"_s));
-    c->hardware = {.brief = c->model, .full = text(m_gpu + u"/name"_s)};
+    for (Card &one : m_cards) {
+        if (one.device.isEmpty()) {
+            continue;
+        }
+        const auto gpu = one.device == m_gpu || fresh(one.device + u"/usage"_s) ? value(one.device + u"/usage"_s) : std::nullopt;
+        const auto video = value(one.device + u"/usedVram"_s);
+        show(one.id, gpu, Format::number(gpu.value_or(0), 0) + u'%', video ? t("%1 used", "%1 usati").arg(Format::size(*video)) : QString());
+        const QString name = text(one.device + u"/name"_s);
+        one.model = shortGpu(name);
+        one.hardware = {.brief = one.model, .full = name};
+    }
 }
 
 QVariantList Machine::facts(const QString &id) const
@@ -603,9 +745,8 @@ QVariantList Machine::facts(const QString &id) const
         if (const auto written = sum(m_diskWrites)) {
             list.append(fact("Writing", "Scrittura", rate(*written)));
         }
-        const QStorageInfo root = QStorageInfo::root();
-        list.append(fact("Used", "Occupato", size(double(root.bytesTotal() - root.bytesFree()))));
-        list.append(fact("Free", "Libero", size(double(root.bytesAvailable()))));
+        list.append(fact("Used", "Occupato", size(m_storage.used)));
+        list.append(fact("Free", "Libero", size(m_storage.free)));
         if (const auto degrees = warm(m_diskHeat)) {
             list.append(fact("Temperature", "Temperatura", Format::number(*degrees, 0) + u" °C"_s));
         }
@@ -626,15 +767,19 @@ QVariantList Machine::facts(const QString &id) const
         if (const auto strength = m_wifi.isEmpty() ? std::nullopt : value(m_wifi + u"/signal"_s); strength && *strength > 0) {
             list.append(fact("Wi‑Fi signal", "Segnale Wi‑Fi", Format::number(*strength, 0) + u'%'));
         }
-    } else if (id == "gpu"_L1) {
-        if (const auto used = value(m_gpu + u"/usedVram"_s)) {
-            const double total = value(m_gpu + u"/totalVram"_s).value_or(0);
+    } else if (id.startsWith("gpu"_L1)) {
+        const auto of = std::find_if(m_cards.cbegin(), m_cards.cend(), [&id](const Card &c) {
+            return c.id == id;
+        });
+        const QString device = of == m_cards.cend() ? QString() : of->device;
+        if (const auto used = value(device + u"/usedVram"_s)) {
+            const double total = value(device + u"/totalVram"_s).value_or(0);
             list.append(fact("Video memory", "Memoria video", total > 0 ? t("%1 of %2", "%1 di %2").arg(size(*used), size(total)) : size(*used)));
         }
-        if (const auto degrees = warm(m_gpu + u"/temperature"_s)) {
+        if (const auto degrees = warm(device + u"/temperature"_s)) {
             list.append(fact("Temperature", "Temperatura", Format::number(*degrees, 0) + u" °C"_s));
         }
-        if (const auto speed = value(m_gpu + u"/coreFrequency"_s); speed && *speed > 0) {
+        if (const auto speed = value(device + u"/coreFrequency"_s); speed && *speed > 0) {
             list.append(fact("Speed", "Frequenza", Format::number(*speed, 0) + u" MHz"_s));
         }
     }
@@ -731,8 +876,13 @@ void Machine::setDetailed(bool detailed)
         thread.history = History(length());
         thread.ready = false;
     }
+    for (Card &c : m_cards) {
+        if (c.id.startsWith("gpu:"_L1)) {
+            c.history = History(length());
+        }
+    }
     for (const auto &item : m_metrics) {
-        item.second->sensor.setEnabled(!m_resting && (!item.second->onlyDetailed || detailed));
+        item.second->enable(!m_resting && (!item.second->onlyDetailed || detailed));
     }
     Q_EMIT updated();
 }

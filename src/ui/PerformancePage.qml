@@ -43,10 +43,12 @@ Item {
 
     // the page as it is now, before the dialog: then, one chooses where
     function takePicture(done) {
-        page.grabToImage(result => {
+        // (with more cores than fit, all of them instead of the ones in sight)
+        const what = page.byCore && coreGrid.height > coreView.height + 1 ? coreGrid : page;
+        what.grabToImage(result => {
             monitor.takePicture(result.image, look.base);
             done?.();
-        }, Qt.size(Math.round(width * Screen.devicePixelRatio), Math.round(height * Screen.devicePixelRatio)));
+        }, Qt.size(Math.round(what.width * Screen.devicePixelRatio), Math.round(what.height * Screen.devicePixelRatio)));
     }
     SaveDialog {
         id: saveDialog
@@ -320,7 +322,28 @@ Item {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         contentWidth: availableWidth
-                        background: null
+                        // (the keyboard comes here only if there is something to scroll)
+                        readonly property bool scrolls: coreGrid.height > height + 1
+                        activeFocusOnTab: scrolls
+                        function scrollBy(step) {
+                            contentItem.contentY = Math.max(0, Math.min(coreGrid.height - height, contentItem.contentY + step));
+                        }
+                        Keys.onUpPressed: scrollBy(-56)
+                        Keys.onDownPressed: scrollBy(56)
+                        Keys.onPressed: event => {
+                            const steps = ({ [Qt.Key_PageUp]: -height * 0.9, [Qt.Key_PageDown]: height * 0.9, [Qt.Key_Home]: -Infinity, [Qt.Key_End]: Infinity });
+                            if (event.key in steps) {
+                                scrollBy(steps[event.key]);
+                                event.accepted = true;
+                            }
+                        }
+                        background: Rectangle {
+                            visible: coreView.visualFocus
+                            anchors { fill: parent; margins: -4 }
+                            radius: 12
+                            color: "transparent"
+                            border { width: 2; color: page.look.accentText }
+                        }
                         GridLayout {
                             id: coreGrid
                             readonly property int count: page.cores.length
@@ -520,7 +543,7 @@ Item {
                             Layout.fillWidth: true
                             wrapMode: Text.Wrap
                             color: page.look.hint
-                            readonly property bool told: (page.part.id !== "network" || page.monitor.available[3]) && (page.part.id !== "gpu" || page.monitor.available[4])
+                            readonly property bool told: (page.part.id !== "network" || page.monitor.available[3]) && (!(page.part.id ?? "").startsWith("gpu") || page.monitor.available[4])
                             text: page.monitor.totals[0] === "…" || !page.part.ready ? page.look.t("Measuring…", "Sto misurando…")
                                 : told ? page.look.t("Nobody right now.", "In questo momento nessuno.") : page.look.t("The system does not tell which app it is.", "Il sistema non dice quale app è.")
                         }

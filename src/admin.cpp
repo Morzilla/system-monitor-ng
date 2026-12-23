@@ -9,6 +9,8 @@
 
 #include <csignal>
 
+#include <sys/prctl.h>
+
 using namespace Qt::StringLiterals;
 
 namespace
@@ -17,6 +19,13 @@ QStringList &testCommand()
 {
     static QStringList command;
     return command;
+}
+
+// The helper does what it is told through a pipe. Any other program of the same user could open this end of it through
+// /proc/PID/fd, and command the administrator's helper without the password: while it runs, nobody may look in here.
+void closeToOthers(bool closed)
+{
+    prctl(PR_SET_DUMPABLE, closed ? 0 : 1);
 }
 }
 
@@ -84,6 +93,7 @@ void Admin::start()
         return;
     }
     m_state = State::Asking;
+    closeToOthers(true);
     m_process.start(m_command.constFirst(), m_command.mid(1));
     Q_EMIT stateChanged();
 }
@@ -124,6 +134,7 @@ void Admin::read()
 void Admin::ended()
 {
     const bool started = m_state == State::On;
+    closeToOthers(false);
     // (pkexec: 126 the question was closed, 127 the password was wrong or could not be asked)
     const bool refused = m_process.exitStatus() == QProcess::NormalExit && m_process.exitCode() == 126;
     m_state = State::Off;

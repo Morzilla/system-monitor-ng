@@ -274,18 +274,42 @@ private Q_SLOTS:
         QVERIFY(!GpuUse::parse("pos:\t0\nflags:\t02\n"));
         QVERIFY(!GpuUse::parse("drm-driver:\tnouveau\ndrm-client-id:\t3\n"));
 
+        const auto most = [](const QHash<QByteArray, double> &shares) {
+            return shares.isEmpty() ? 0 : *std::max_element(shares.cbegin(), shares.cend());
+        };
         const auto map = [](const GpuClient &one) {
             return QHash<QByteArray, GpuClient>{{one.id, one}};
         };
         GpuClient later = *client;
         later.engines["gfx"].busy = 1300;
-        QCOMPARE(GpuUse::share(map(*client), map(later), 1000), 30.0);
-        QCOMPARE(GpuUse::share({}, map(later), 1000), 0.0); // (new: since when is not known)
+        QCOMPARE(most(GpuUse::shares(map(*client), map(later), 1000)), 30.0);
+        QCOMPARE(most(GpuUse::shares({}, map(later), 1000)), 0.0); // (new: since when is not known)
         // Intel's newer driver counts cycles, with the ones gone by
         const auto cycles = GpuUse::parse("drm-client-id:\t1\ndrm-pdev:\tx\ndrm-cycles-rcs:\t100\ndrm-total-cycles-rcs:\t1000\n");
         const auto after = GpuUse::parse("drm-client-id:\t1\ndrm-pdev:\tx\ndrm-cycles-rcs:\t600\ndrm-total-cycles-rcs:\t2000\n");
         QVERIFY(cycles && after);
-        QCOMPARE(GpuUse::share(map(*cycles), map(*after), 5), 50.0);
+        QCOMPARE(most(GpuUse::shares(map(*cycles), map(*after), 5)), 50.0);
+        // two cards with an engine of the same name
+        auto other = *cycles;
+        other.id = "y/1";
+        auto otherAfter = *after;
+        otherAfter.id = "y/1";
+        QCOMPARE(most(GpuUse::shares({{cycles->id, *cycles}, {other.id, other}}, {{after->id, *after}, {otherAfter.id, otherAfter}}, 5)), 50.0);
+    }
+
+    void mountPoints()
+    {
+        const QByteArray info =
+            "22 1 0:21 / /proc rw - proc proc rw\n"
+            "30 1 0:33 /root / rw shared:1 - btrfs /dev/mapper/luks-1 rw,subvol=/root\n"
+            "31 30 0:33 /home /home rw shared:2 - btrfs /dev/mapper/luks-1 rw,subvol=/home\n"
+            "32 30 8:1 / /mnt/My\\040disk rw - ext4 /dev/sda1 rw\n"
+            "33 30 7:0 / /snap/core/1 ro - squashfs /dev/loop0 ro\n"
+            "34 30 0:50 / /net rw - nfs4 server:/share rw\n"
+            "35 30 0:51 / /tank/a rw - zfs tank/a rw\n"
+            "36 30 0:52 / /tank/b rw - zfs tank/b rw\n";
+        QCOMPARE(Proc::mountPoints(info), QStringList({u"/"_s, u"/mnt/My disk"_s, u"/tank/a"_s}));
+        QVERIFY(Proc::mountPoints({}).isEmpty());
     }
 
     void compilers()

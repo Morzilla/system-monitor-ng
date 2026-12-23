@@ -7,6 +7,7 @@
 #include <QDir>
 #include <QFile>
 #include <QMap>
+#include <QSet>
 
 #include <algorithm>
 
@@ -241,6 +242,42 @@ QList<Core> Proc::cores()
         all[i].name = kinds ? (i < fast ? QStringLiteral("P%1").arg(i + 1) : QStringLiteral("E%1").arg(i + 1 - fast)) : QString::number(i + 1);
     }
     return all;
+}
+
+QStringList Proc::mountPoints(const QByteArray &mountinfo)
+{
+    // "36 35 98:0 /root /mount/point rw,noatime master:1 - ext4 /dev/sda2 rw": spaces and the like as \040
+    const auto plain = [](const QByteArray &text) {
+        QByteArray result;
+        for (qsizetype i = 0; i < text.size(); ++i) {
+            bool octal = false;
+            const int code = text[i] == '\\' ? text.mid(i + 1, 3).toInt(&octal, 8) : 0;
+            result += octal ? char(code) : text[i];
+            i += octal ? 3 : 0;
+        }
+        return result;
+    };
+    QStringList points;
+    QSet<QByteArray> devices;
+    const auto lines = mountinfo.split('\n');
+    for (const QByteArray &line : lines) {
+        const auto split = line.indexOf(" - ");
+        const auto before = line.left(split).split(' ');
+        const auto after = line.mid(split + 3).split(' ');
+        if (split < 0 || before.size() < 5 || after.size() < 2) {
+            continue;
+        }
+        const QByteArray &type = after[0];
+        // (ZFS has no device of its own: the pool's name is before the first bar)
+        const QByteArray device = type == "zfs" ? "zfs:" + after[1].split('/').constFirst() : after[1];
+        if ((!device.startsWith("/dev/") && type != "zfs") || device.startsWith("/dev/loop") || device == "/dev/fuse" || type == "squashfs" || type == "erofs" || type == "iso9660"
+            || type == "udf" || devices.contains(device)) {
+            continue;
+        }
+        devices.insert(device);
+        points.append(QFile::decodeName(plain(before[4])));
+    }
+    return points;
 }
 
 QList<int> Proc::possibleCpus()
