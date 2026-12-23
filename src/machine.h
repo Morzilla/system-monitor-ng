@@ -198,7 +198,7 @@ private:
     QList<Core> m_known; // the cores the graphs are of
     QTimer m_draw;
     QTimer m_askAgain;
-    int m_pace = 1000;
+    int m_pace = 500;
     bool m_flowing = false;
     int m_cores = 0;
     int m_threads = 0;

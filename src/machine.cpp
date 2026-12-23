@@ -211,7 +211,9 @@ Machine::Machine(QObject *parent)
     }
     const int pace = KSharedConfig::openConfig()->group(u"Performance"_s).readEntry("Pace", m_pace);
     m_pace = std::ranges::count(Paces, pace) > 0 ? pace : m_pace;
-    m_flowing = m_pace == Paces.front() && KSharedConfig::openConfig()->group(u"Performance"_s).readEntry("Flowing", false);
+    // (flowing is how it comes; who chose a pace before there was this one keeps what they chose)
+    const KConfigGroup chosen = KSharedConfig::openConfig()->group(u"Performance"_s);
+    m_flowing = m_pace == Paces.front() && chosen.readEntry("Flowing", !chosen.hasKey("Pace"));
     startAgain();
     m_draw.setTimerType(Qt::PreciseTimer);
     connect(&m_draw, &QTimer::timeout, this, &Machine::draw);
