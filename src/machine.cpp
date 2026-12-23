@@ -211,6 +211,7 @@ Machine::Machine(QObject *parent)
     }
     const int pace = KSharedConfig::openConfig()->group(u"Performance"_s).readEntry("Pace", m_pace);
     m_pace = std::ranges::count(Paces, pace) > 0 ? pace : m_pace;
+    m_flowing = m_pace == Paces.front() && KSharedConfig::openConfig()->group(u"Performance"_s).readEntry("Flowing", false);
     startAgain();
     m_draw.setTimerType(Qt::PreciseTimer);
     connect(&m_draw, &QTimer::timeout, this, &Machine::draw);
@@ -566,6 +567,7 @@ void Machine::draw()
     updateCards();
     if (m_detailed) { // (or else nobody sees them: the list's own updates will do)
         Q_EMIT updated();
+        Q_EMIT drawn();
     }
 }
 
@@ -928,6 +930,7 @@ void Machine::setPace(int pace)
         return;
     }
     m_pace = pace;
+    m_flowing = m_flowing && pace == Paces.front();
     KSharedConfig::openConfig()->group(u"Performance"_s).writeEntry("Pace", pace);
     for (Card &c : m_cards) {
         c.history.stretch(length());
@@ -940,6 +943,24 @@ void Machine::setPace(int pace)
     }
     if (!m_resting) {
         m_draw.start(m_pace);
+    }
+    Q_EMIT updated();
+}
+
+bool Machine::flowing() const
+{
+    return m_flowing;
+}
+
+void Machine::setFlowing(bool flowing)
+{
+    if (m_flowing == flowing) {
+        return;
+    }
+    m_flowing = flowing;
+    KSharedConfig::openConfig()->group(u"Performance"_s).writeEntry("Flowing", flowing);
+    if (flowing) {
+        setPace(Paces.front());
     }
     Q_EMIT updated();
 }

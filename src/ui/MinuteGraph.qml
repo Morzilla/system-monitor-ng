@@ -29,6 +29,12 @@ Item {
     property bool dashed
     property int length: 28 // (values in a minute: History::Length, or Machine.length for the machine's own)
 
+    // The graph flows: the newest value comes in from the right edge while this goes from 1 to 0. Only the picture is
+    // moved then, the lines are not made again; the oldest value stands outside at the left, for the gap there.
+    property bool flowing: false
+    property real slide: 0
+    readonly property real step: width / Math.max(1, length - (flowing ? 2 : 1))
+
     readonly property var points: place(values)
     readonly property var ground: under.length > 0 ? place(under.slice(-values.length)) : []
     function place(values) {
@@ -36,7 +42,7 @@ Item {
         const count = values.length;
         const inset = thickness / 2;
         for (let i = 0; i < count; ++i) {
-            const x = width * (length - count + i) / (length - 1);
+            const x = width - step * (count - 1 - i);
             const share = Math.max(0, Math.min(1, values[i] / peak));
             list.push(Qt.point(x, height - inset - share * (height - 2 * inset)));
         }
@@ -49,12 +55,12 @@ Item {
         QQC2.Label {
             required property int index
             required property string modelData
-            readonly property real step: (graph.height - 1) / (graph.scale.length - 1)
+            readonly property real apart: (graph.height - 1) / (graph.scale.length - 1)
             // (all of them, every second one or the two ends, by the height there is)
-            readonly property int every: step >= metrics.height ? 1 : step * 2 >= metrics.height ? 2 : graph.scale.length - 1
+            readonly property int every: apart >= metrics.height ? 1 : apart * 2 >= metrics.height ? 2 : graph.scale.length - 1
             visible: index % every === 0
             x: -7 - width
-            y: Math.round(Math.max(0, Math.min(graph.height - height, step * index - height / 2)))
+            y: Math.round(Math.max(0, Math.min(graph.height - height, apart * index - height / 2)))
             text: modelData
             color: graph.scaleColor
             font: metrics.font
@@ -81,27 +87,33 @@ Item {
             color: graph.line
         }
     }
-    Shape {
+    Item {
         anchors.fill: parent
-        visible: graph.points.length > 1
-        preferredRendererType: Shape.CurveRenderer
-        ShapePath {
-            strokeColor: "transparent"
-            strokeWidth: -1
-            fillColor: graph.filled ? Qt.alpha(graph.color, 0.18) : "transparent"
-            PathPolyline {
-                path: graph.ground.length > 1 && graph.points.length > 1 ? graph.points.concat(graph.ground.slice().reverse(), [graph.points[0]])
-                    : graph.points.length > 1 ? [Qt.point(graph.points[0].x, graph.height)].concat(graph.points, [Qt.point(graph.width, graph.height), Qt.point(graph.points[0].x, graph.height)]) : []
+        clip: graph.flowing
+        Shape {
+            width: parent.width
+            height: parent.height
+            x: graph.flowing ? graph.slide * graph.step : 0
+            visible: graph.points.length > 1
+            preferredRendererType: Shape.CurveRenderer
+            ShapePath {
+                strokeColor: "transparent"
+                strokeWidth: -1
+                fillColor: graph.filled ? Qt.alpha(graph.color, 0.18) : "transparent"
+                PathPolyline {
+                    path: graph.ground.length > 1 && graph.points.length > 1 ? graph.points.concat(graph.ground.slice().reverse(), [graph.points[0]])
+                        : graph.points.length > 1 ? [Qt.point(graph.points[0].x, graph.height)].concat(graph.points, [Qt.point(graph.width, graph.height), Qt.point(graph.points[0].x, graph.height)]) : []
+                }
             }
-        }
-        ShapePath {
-            strokeColor: graph.color
-            strokeWidth: graph.thickness
-            fillColor: "transparent"
-            strokeStyle: graph.dashed ? ShapePath.DashLine : ShapePath.SolidLine
-            dashPattern: [3, 2]
-            joinStyle: ShapePath.RoundJoin
-            PathPolyline { path: graph.points }
+            ShapePath {
+                strokeColor: graph.color
+                strokeWidth: graph.thickness
+                fillColor: "transparent"
+                strokeStyle: graph.dashed ? ShapePath.DashLine : ShapePath.SolidLine
+                dashPattern: [3, 2]
+                joinStyle: ShapePath.RoundJoin
+                PathPolyline { path: graph.points }
+            }
         }
     }
 }

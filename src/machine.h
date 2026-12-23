@@ -54,6 +54,8 @@ class Machine : public QObject
     Q_PROPERTY(bool separate READ separate WRITE setSeparate NOTIFY updated)
     /** milliseconds between two values of the graphs, one of Paces. The list of the processes has its own clock */
     Q_PROPERTY(int pace READ pace WRITE setPace NOTIFY updated)
+    /** the graphs flow without a pause between two values: at the fastest pace only */
+    Q_PROPERTY(bool flowing READ flowing WRITE setFlowing NOTIFY updated)
     /** how many values a graph has in a minute */
     Q_PROPERTY(int length READ length NOTIFY updated)
     Q_PROPERTY(QString summary READ summary NOTIFY updated)
@@ -87,6 +89,8 @@ public:
     void setSeparate(bool separate);
     int pace() const;
     void setPace(int pace);
+    bool flowing() const;
+    void setFlowing(bool flowing);
     int length() const;
     QString summary() const;
 
@@ -106,6 +110,8 @@ public:
 Q_SIGNALS:
     void updated();
     void chosenChanged();
+    /** the graphs have a new value each */
+    void drawn();
 
 private:
     struct Metric;
@@ -193,6 +199,7 @@ private:
     QTimer m_draw;
     QTimer m_askAgain;
     int m_pace = 1000;
+    bool m_flowing = false;
     int m_cores = 0;
     int m_threads = 0;
     int m_processes = 0;

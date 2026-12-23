@@ -41,6 +41,26 @@ Item {
     signal allProcesses
     signal save(url file)
 
+    // The graphs flowing: one clock for all of them, stopped where nobody looks or animations are off. Thirty steps a
+    // second and not the screen's sixty: a graph moves some fifteen pixels in that time, and each step is a new picture.
+    readonly property bool flowing: page.machine.flowing && Kirigami.Units.longDuration > 0
+    property real slide: 0
+    property double newest: 0 // (when the last value came)
+    Timer {
+        id: slideClock
+        interval: 33
+        repeat: true
+        running: page.flowing && page.visible && page.slide > 0
+        onTriggered: page.slide = Math.max(0, 1 - (Date.now() - page.newest) / page.machine.pace)
+    }
+    Connections {
+        target: page.machine
+        enabled: page.flowing && page.visible
+        function onDrawn() {
+            page.newest = Date.now();
+            page.slide = 1;
+        }
+    }
     // the page as it is now, before the dialog: then, one chooses where
     function takePicture(done) {
         // (with more cores than fit, all of them instead of the ones in sight)
@@ -177,6 +197,7 @@ Item {
                         id: paceMenu
                         Repeater {
                             model: [
+                                { pace: 500, flowing: true, text: page.look.t("Real time: flows without pause", "In tempo reale: scorre senza pause") },
                                 { pace: 500, text: page.look.t("Fast: twice a second", "Veloce: due volte al secondo") },
                                 { pace: 1000, text: page.look.t("Normal: every second", "Normale: ogni secondo") },
                                 { pace: 2000, text: page.look.t("Slow: every 2 seconds", "Lenta: ogni 2 secondi") }
@@ -186,8 +207,11 @@ Item {
                                 text: modelData.text
                                 checkable: true
                                 autoExclusive: true
-                                checked: page.machine.pace === modelData.pace
-                                onTriggered: page.machine.pace = modelData.pace
+                                checked: page.machine.pace === modelData.pace && page.machine.flowing === (modelData.flowing ?? false)
+                                onTriggered: {
+                                    page.machine.flowing = modelData.flowing ?? false;
+                                    page.machine.pace = modelData.pace;
+                                }
                             }
                         }
                     }
@@ -248,6 +272,8 @@ Item {
                                 lines: 0
                                 thickness: 1.6
                                 length: page.machine.length
+                                flowing: page.flowing
+                                slide: page.slide
                                 values: card.data_.values ?? []
                                 peak: card.data_.top ?? 100
                                 color: card.data_.color ?? "gray"
@@ -405,6 +431,8 @@ Item {
                                             line: page.look.line
                                             thickness: 1.7
                                             length: page.machine.length
+                                            flowing: page.flowing
+                                            slide: page.slide
                                             values: coreCell.threads[index]?.values ?? []
                                             color: index > 0 || coreCell.thread > 1 ? page.secondThread : coreCell.data_.saving ? page.savingCore : page.part.color ?? "gray"
                                             filled: index === 0
@@ -435,6 +463,8 @@ Item {
                         columns: 4
                         thickness: 2.2
                         length: page.machine.length
+                        flowing: page.flowing
+                        slide: page.slide
                         line: page.look.line
                         values: (page.lines.length > 0 ? page.lines[0].values : page.part.values) ?? []
                         peak: page.part.top ?? 100
@@ -448,6 +478,8 @@ Item {
                             lines: 0
                             thickness: 2.2
                             length: page.machine.length
+                            flowing: page.flowing
+                            slide: page.slide
                             values: page.lines[1]?.values ?? []
                             under: page.part.id === "memory" ? page.lines[0]?.values ?? [] : []
                             peak: whole.peak
