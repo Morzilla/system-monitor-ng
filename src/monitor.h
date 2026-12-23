@@ -302,6 +302,7 @@ private:
     bool m_held = false;
     QString m_chosen;
     bool m_picked = false;
+    int m_waitedForOpen = 0;
     QVariantMap m_notice;
     QString m_message;
 

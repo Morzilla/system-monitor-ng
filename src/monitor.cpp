@@ -30,6 +30,7 @@
 #include <cmath>
 #include <csignal>
 #include <numeric>
+#include <tuple>
 
 #include <unistd.h>
 
@@ -626,12 +627,18 @@ void Monitor::makeApps()
         });
     }
 
-    if (m_chosen.isEmpty() && ready()) {
-        // the heaviest open app, or if none is open the heaviest of all
+    // (which windows are open is told a moment after the first figures: it is waited for, but not for ever)
+    const bool anyOpen = std::any_of(m_apps.cbegin(), m_apps.cend(), [](const App &app) {
+        return app.group == Group::App;
+    });
+    if (m_chosen.isEmpty() && ready() && (anyOpen || ++m_waitedForOpen > 3)) {
+        // the heaviest open app, or if none is open the heaviest of all; when they all rest, the one with most memory
         const App *best = nullptr;
+        const auto weight = [](const App &app) {
+            return std::tuple(app.group == Group::App, app.figures.value[Cpu], app.figures.value[Memory]);
+        };
         for (const App &app : std::as_const(m_apps)) {
-            if (app.group != Group::System
-                && (!best || std::pair(app.group == Group::App, app.figures.value[Cpu]) > std::pair(best->group == Group::App, best->figures.value[Cpu]))) {
+            if (app.group != Group::System && (!best || weight(app) > weight(*best))) {
                 best = &app;
             }
         }

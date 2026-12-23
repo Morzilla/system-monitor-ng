@@ -53,6 +53,7 @@ constexpr Known known[] = {
     {"org.freedesktop.problems.applet"_L1, "Problem reports", "Segnalazione dei problemi", "ABRT", "ABRT", "tools-report-bug"_L1},
     {"drkonqi-coredump-launcher"_L1, "Crash reports", "Rapporti sui blocchi", "DrKonqi", "DrKonqi", "tools-report-bug"_L1},
     {"geoclue-demo-agent"_L1, "Location", "Posizione", "tells the apps where you are, if allowed", "dice alle app dove sei, se permesso", "mark-location"_L1},
+    {"ng-settings-history"_L1, "Settings history", "Cronologia delle impostazioni", "Settings NG", "Settings NG", "view-history"_L1},
     {"ng-recent-status"_L1, "Recent files", "File recenti", "", "", "document-open-recent"_L1},
 };
 
