@@ -109,20 +109,31 @@ Item {
         columns: narrow ? 2 : 3
         columnSpacing: 12
         rowSpacing: 3
-        QQC2.Label {
-            id: userName
+        RowLayout {
             Layout.row: 0
             Layout.column: 0
             Layout.fillWidth: user.narrow
-            Layout.preferredWidth: user.narrow ? 0 : Math.min(190, user.width * 0.4)
-            text: user.data_.name ?? ""
-            textFormat: Text.PlainText
-            font.weight: Font.Medium
-            elide: Text.ElideRight
-            HoverHandler { id: userHover }
-            QQC2.ToolTip.text: text
-            QQC2.ToolTip.visible: truncated && userHover.hovered
-            QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+            Layout.preferredWidth: user.narrow ? 0 : Math.min(190, user.width * 0.4) + 22 + spacing
+            spacing: 8
+            // (as in the list of the processes; what has none keeps its place, so that the names are in line)
+            Kirigami.Icon {
+                implicitWidth: 22
+                implicitHeight: 22
+                source: user.data_.icon ?? ""
+                fallback: "application-x-executable"
+                opacity: (user.data_.icon ?? "") !== "" ? 1 : 0
+            }
+            QQC2.Label {
+                Layout.fillWidth: true
+                text: user.data_.name ?? ""
+                textFormat: Text.PlainText
+                font.weight: Font.Medium
+                elide: Text.ElideRight
+                HoverHandler { id: userHover }
+                QQC2.ToolTip.text: text
+                QQC2.ToolTip.visible: truncated && userHover.hovered
+                QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+            }
         }
         Rectangle {
             Layout.row: user.narrow ? 1 : 0

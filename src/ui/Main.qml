@@ -58,12 +58,13 @@ Kirigami.AbstractApplicationWindow {
         focusPolicy: Qt.StrongFocus
         property string tip: text
         property bool alwaysTip
+        property int count // beside the icon, if there are any
         onClicked: if (name) root.page = name
         Accessible.role: Accessible.PageTab
         Accessible.name: text
         Accessible.selected: current
         QQC2.ToolTip.text: tip
-        QQC2.ToolTip.visible: (root.narrow || alwaysTip) && hovered
+        QQC2.ToolTip.visible: (root.narrow || alwaysTip) && hovered && tip !== ""
         background: Rectangle {
             radius: 12
             color: button.current ? look.chosen : button.hovered ? look.control : "transparent"
@@ -80,6 +81,15 @@ Kirigami.AbstractApplicationWindow {
                 source: button.iconName
                 isMask: true
                 color: button.current ? look.chosenText : look.text
+            }
+            Rectangle {
+                visible: button.count > 0
+                anchors { left: pageIcon.right; leftMargin: -5; bottom: pageIcon.top; bottomMargin: -7 }
+                width: Math.max(height, countText.implicitWidth + 6)
+                height: 14
+                radius: 7
+                color: look.main
+                QQC2.Label { id: countText; anchors.centerIn: parent; text: button.count; color: "white"; font { pixelSize: 10; weight: Font.DemiBold } }
             }
             QQC2.Label {
                 visible: !root.narrow
@@ -107,16 +117,61 @@ Kirigami.AbstractApplicationWindow {
                 spacing: 3
                 PageButton { name: "processes"; text: look.t("Processes", "Processi"); iconName: "view-list-details-symbolic" }
                 PageButton { name: "performance"; text: look.t("Performance", "Prestazioni"); iconName: "speedometer-symbolic" }
-                Item { Layout.fillHeight: true }
-                QQC2.Label {
-                    visible: !root.narrow
+                Item {
                     Layout.fillWidth: true
-                    Layout.margins: 10
-                    text: monitor.machine.summary
-                    color: look.hint
-                    font: Kirigami.Theme.smallFont
-                    lineHeight: 1.2
-                    wrapMode: Text.Wrap
+                    Layout.fillHeight: true
+                    Layout.topMargin: 6
+                    ComputerInfo {
+                        visible: !root.narrow
+                        anchors { left: parent.left; right: parent.right; rightMargin: -8; bottom: parent.bottom }
+                        height: Math.min(parent.height, implicitHeight)
+                        monitor: monitor
+                        look: look
+                    }
+                }
+                // (where there is no room for it, it comes beside)
+                PageButton {
+                    id: infoButton
+                    visible: root.narrow
+                    current: infoPopup.visible
+                    text: look.t("This computer and who is connected", "Questo computer e chi è collegato")
+                    tip: current ? "" : text
+                    iconName: "computer-symbolic"
+                    count: Math.max(0, monitor.others)
+                    Accessible.role: Accessible.ButtonMenu
+                    Accessible.description: count > 0 ? look.t("Other people: %1", "Altre persone: %1").arg(count) : ""
+                    onVisibleChanged: if (!visible) infoPopup.close()
+                    onClicked: infoPopup.visible ? infoPopup.close() : infoPopup.open()
+                    QQC2.Popup {
+                        id: infoPopup
+                        x: infoButton.width + 12
+                        y: infoButton.height - height
+                        width: 272
+                        height: Math.min(implicitHeight, root.height - 24)
+                        margins: 12
+                        topPadding: 6
+                        bottomPadding: 6
+                        leftPadding: 6
+                        rightPadding: 0
+                        focus: true
+                        closePolicy: QQC2.Popup.CloseOnEscape | QQC2.Popup.CloseOnPressOutsideParent
+                        background: Rectangle {
+                            radius: 16
+                            color: Qt.alpha(look.base, 0.96) // (nothing dims what is under it)
+                            border.color: look.dark ? look.cardEdge : look.line
+                        }
+                        onClosed: Qt.callLater(() => {
+                            // (who pressed on something else is there by now)
+                            if (infoButton.visible && !root.activeFocusItem?.parent) {
+                                infoButton.forceActiveFocus(Qt.PopupFocusReason);
+                            }
+                        })
+                        contentItem: ComputerInfo {
+                            focus: true
+                            monitor: monitor
+                            look: look
+                        }
+                    }
                 }
                 // the pieces of the system too: with the password, for as long as this is on
                 PageButton {

@@ -19,6 +19,10 @@ which it leaves as it is. It reads the figures with KDE's own library, libksysgu
   threads of a core one over the other or each in a graph of its own, and performance (P) and efficiency (E) cores told apart where there are both.
   Disk and network have a line for each way, or one for both; the memory is what the programs use and, on it, the cache.
   The graphs flow without a pause; the button beside the title makes them move twice a second, every second or every two instead, which is lighter on a battery.
+- **This computer**, at the bottom left (a button in a narrow window): its name, the distribution, Plasma, the kernel, the
+  processor, the graphics card, the memory and how long it has been on. Below it who is connected, one line for each
+  user: at this computer, on a text console or from another host, and since when. logind tells it, and the account
+  service the names and the pictures; without logind it is left out.
 - **Save**, at the top: the processes as a table (CSV, all of them or the ones searched for), or the graphs as a picture.
 - **Administrator**, at the bottom left: with the password the pieces of the system can be managed too, one at a time and
   always after a question. The window does not run as root: `pkexec` starts a small helper (`src/helper.cpp`) that can
@@ -59,8 +63,8 @@ It needs Qt 6.8, KDE Frameworks 6.20, libksysguard, KWayland and libudev; ksyste
 
 ## Tests
 
-`ctest --test-dir build` runs the checks of the grouping and of the process control, on processes they start
-themselves. `autotests/hidden.sh` runs the window in a KWin nobody sees and takes its pictures.
+`ctest --test-dir build` runs the checks of the grouping, of the process control, on processes they start
+themselves, and of who is connected, with a pretend logind on a bus of their own. `autotests/hidden.sh` runs the window in a KWin nobody sees and takes its pictures.
 
 ## License
 

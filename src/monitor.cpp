@@ -181,6 +181,7 @@ Monitor::Monitor(QObject *parent)
         }
     });
     connect(&m_machine, &Machine::chosenChanged, this, &Monitor::topChanged);
+    connect(&m_sessions, &Sessions::changed, this, &Monitor::updatePeople);
     connect(&m_admin, &Admin::stateChanged, this, [this] {
         // (a question about a piece of the system has nobody left to do what it asks)
         if (m_admin.state() == Admin::State::Off) {
@@ -251,6 +252,7 @@ void Monitor::setResting(bool resting)
     }
     m_resting = resting;
     m_machine.setResting(resting);
+    m_sessions.setResting(resting);
     if (resting) {
         m_restingSince = m_uptime.elapsed();
         m_refresh.stop();
@@ -321,6 +323,9 @@ void Monitor::refresh()
     m_machine.tick(int(m_processes.size()));
     updateRest();
     updateNotice();
+    if (m_day != QDate::currentDate()) {
+        updatePeople(); // (today is yesterday now)
+    }
     if (!m_closing.isEmpty()) {
         watchClosing();
         if (m_closing.isEmpty()) {
@@ -1504,10 +1509,48 @@ QVariantList Monitor::top() const
     for (const App *app : apps.first(std::min<qsizetype>(m_rest[figure] > 0 ? 3 : 4, apps.size()))) {
         list.append(QVariantMap{{u"key"_s, app->key},
                                 {u"name"_s, app->info.name},
+                                {u"icon"_s, app->info.icon},
                                 {u"text"_s, figureText(figure, app->figures)},
                                 {u"share"_s, app->figures.value[figure] / most}});
     }
     return list;
+}
+
+void Monitor::updatePeople()
+{
+    const QDateTime now = QDateTime::currentDateTime();
+    m_day = now.date();
+    QVariantList list;
+    int others = m_sessions.known() ? 0 : -1;
+    const auto people = m_sessions.known() ? m_sessions.people() : QList<Person>();
+    for (const Person &person : people) {
+        others += person.me ? 0 : 1;
+        list.append(QVariantMap{{u"name"_s, person.name},
+                                {u"login"_s, person.login},
+                                {u"me"_s, person.me},
+                                {u"where"_s, person.places.join(u" · "_s)},
+                                {u"since"_s, Sessions::since(person.since, now)},
+                                {u"picture"_s, person.picture.isEmpty() ? QUrl() : QUrl::fromLocalFile(person.picture)}});
+    }
+    // (alone, and only in one place: there is nothing to say about that)
+    if (others == 0 && list.size() == 1 && people.constFirst().places.size() < 2) {
+        list.clear();
+    }
+    if (list != m_people || others != m_others) {
+        m_people = list;
+        m_others = others;
+        Q_EMIT peopleChanged();
+    }
+}
+
+QVariantList Monitor::people() const
+{
+    return m_people;
+}
+
+int Monitor::others() const
+{
+    return m_others;
 }
 
 QVariantMap Monitor::rest() const

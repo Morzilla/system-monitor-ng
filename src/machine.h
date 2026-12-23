@@ -9,6 +9,7 @@
 #include "hardware.h"
 #include "history.h"
 #include "procinfo.h"
+#include "software.h"
 
 #include <QList>
 #include <QObject>
@@ -58,7 +59,12 @@ class Machine : public QObject
     Q_PROPERTY(bool flowing READ flowing WRITE setFlowing NOTIFY updated)
     /** how many values a graph has in a minute */
     Q_PROPERTY(int length READ length NOTIFY updated)
-    Q_PROPERTY(QString summary READ summary NOTIFY updated)
+    /** what the computer is called, or empty */
+    Q_PROPERTY(QString name READ name CONSTANT)
+    /** the distribution: {value, tip} */
+    Q_PROPERTY(QVariantMap system READ system CONSTANT)
+    /** what it is made of and what runs on it, only what is known: {name, value, tip} */
+    Q_PROPERTY(QVariantList about READ about NOTIFY aboutChanged)
 
 public:
     static constexpr std::array Paces{500, 1000, 2000}; // (the service itself measures twice a second)
@@ -92,7 +98,9 @@ public:
     bool flowing() const;
     void setFlowing(bool flowing);
     int length() const;
-    QString summary() const;
+    QString name() const;
+    QVariantMap system() const;
+    QVariantList about() const;
 
     /** nobody is looking: the sensors are let go */
     void setResting(bool resting);
@@ -110,6 +118,7 @@ public:
 Q_SIGNALS:
     void updated();
     void chosenChanged();
+    void aboutChanged();
     /** the graphs have a new value each */
     void drawn();
 
@@ -172,6 +181,7 @@ private:
     void draw();
     void updateCards();
     void startAgain();
+    void updateAbout();
     QVariantList facts(const QString &id) const;
 
     std::map<QString, std::unique_ptr<Metric>> m_metrics;
@@ -190,6 +200,11 @@ private:
     QString m_signature;
     QString m_chosen;
     QString m_cpuModel;
+    const QString m_name = Software::computer();
+    const Software::Name m_system = Software::distribution();
+    const Software::Name m_kernel = Software::kernel();
+    const QString m_plasma = Software::plasma();
+    QVariantList m_about;
     struct Storage {
         double total = 0;
         double used = 0;

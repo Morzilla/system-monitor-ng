@@ -13,9 +13,11 @@ add_library(sysmoncore STATIC
     names.cpp names.h
     processcontrol.cpp processcontrol.h
     procinfo.cpp procinfo.h
+    sessions.cpp sessions.h
+    software.cpp software.h
 )
 target_include_directories(sysmoncore PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(sysmoncore PUBLIC Qt6::Core Qt6::DBus KF6::CoreAddons KF6::Service PRIVATE PkgConfig::UDEV)
+target_link_libraries(sysmoncore PUBLIC Qt6::Core Qt6::DBus KF6::CoreAddons KF6::Service PRIVATE KF6::ConfigCore PkgConfig::UDEV)
 
 # what acts on the system's own processes, as root: started with pkexec, see helper.cpp
 set(SYSMON_HELPER "${KDE_INSTALL_FULL_LIBEXECDIR}/ng-system-monitor-helper")
@@ -40,6 +42,7 @@ set(pages
     ui/SidePanel.qml
     ui/CoresDialog.qml
     ui/ProcessMenu.qml
+    ui/ComputerInfo.qml
     ui/MinuteGraph.qml
     ui/Card.qml
     ui/Look.qml

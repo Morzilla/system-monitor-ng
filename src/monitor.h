@@ -13,11 +13,13 @@
 #include "names.h"
 #include "processcontrol.h"
 #include "rowmodel.h"
+#include "sessions.h"
 #include "windows.h"
 
 #include <processcore/process_data_model.h>
 
 #include <QColor>
+#include <QDate>
 #include <QElapsedTimer>
 #include <QObject>
 #include <QPointer>
@@ -59,6 +61,10 @@ class Monitor : public QObject
     Q_PROPERTY(QVariantList top READ top NOTIFY topChanged)
     /** what the machine uses and no app answers for, of the same part: {text, share, why}, or empty */
     Q_PROPERTY(QVariantMap rest READ rest NOTIFY topChanged)
+    /** who is connected, this user first: {name, login, me, where, since, picture} */
+    Q_PROPERTY(QVariantList people READ people NOTIFY peopleChanged)
+    /** how many of them are others; -1 when the system does not tell */
+    Q_PROPERTY(int others READ others NOTIFY peopleChanged)
     /** the short commands' part of the processor, "12%", or empty */
     Q_PROPERTY(QString shortCommands READ shortCommands NOTIFY updated)
     /** what the question on the screen is about: {name, count, system, gentle}, empty when there is none (any more) */
@@ -94,6 +100,8 @@ public:
     QVariantMap notice() const;
     QVariantList top() const;
     QVariantMap rest() const;
+    QVariantList people() const;
+    int others() const;
     QString shortCommands() const;
     QVariantMap asked() const;
     QVariantMap coresAsked() const;
@@ -141,6 +149,7 @@ Q_SIGNALS:
     void updated();
     void topChanged();
     void messageChanged();
+    void peopleChanged();
     void askedChanged();
     void coresAskedChanged();
     void adminChanged();
@@ -234,6 +243,7 @@ private:
     void watchClosing();
     void watchAsked();
     void updateRest();
+    void updatePeople();
     void setResting(bool resting);
     /** rests if nobody can see the window */
     void restUnseen();
@@ -267,6 +277,10 @@ private:
     Names m_names;
     Windows m_windows;
     Machine m_machine;
+    Sessions m_sessions;
+    QVariantList m_people;
+    int m_others = -1;
+    QDate m_day; // that "since" was said on
     ProcessControl m_control;
     Admin m_admin;
     RowModel m_rows;

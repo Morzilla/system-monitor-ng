@@ -392,7 +392,10 @@ void Machine::findCards(const QSet<QString> &all, QStringList devices)
     for (qsizetype i = 0; i < devices.size(); ++i) {
         const QString &device = devices[i];
         want(device + u"/usage"_s, i > 0);
-        for (const QString &name : {u"name"_s, u"usedVram"_s, u"totalVram"_s, u"temperature"_s, u"coreFrequency"_s}) {
+        if (all.contains(device + u"/name"_s)) {
+            want(device + u"/name"_s);
+        }
+        for (const QString &name : {u"usedVram"_s, u"totalVram"_s, u"temperature"_s, u"coreFrequency"_s}) {
             if (all.contains(device + u'/' + name)) {
                 want(device + u'/' + name, true);
             }
@@ -558,6 +561,7 @@ void Machine::tick(int processCount)
         m_threads = int(m_cpuThreads.size());
         wantUsual();
     }
+    updateAbout();
     Q_EMIT updated();
 }
 
@@ -1028,15 +1032,47 @@ bool Machine::silent() const
     return m_ticks > 4 && !value(u"cpu/all/usage"_s) && !value(u"memory/physical/used"_s);
 }
 
-QString Machine::summary() const
+QString Machine::name() const
 {
-    QStringList lines;
-    if (!m_cpuModel.isEmpty()) {
-        lines.append(QString(m_cpuModel).remove(u"AMD "_s).remove(u"Intel "_s));
+    return m_name;
+}
+
+QVariantMap Machine::system() const
+{
+    return {{u"value"_s, m_system.brief}, {u"tip"_s, m_system.full}};
+}
+
+QVariantList Machine::about() const
+{
+    return m_about;
+}
+
+void Machine::updateAbout()
+{
+    QVariantList list;
+    const auto add = [&list](const QString &name, const QString &value, const QString &tip = {}) {
+        if (!value.isEmpty()) {
+            list.append(QVariantMap{{u"name"_s, name}, {u"value"_s, value}, {u"tip"_s, tip == value ? QString() : tip}});
+        }
+    };
+    add(u"Plasma"_s, m_plasma);
+    add(u"Kernel"_s, m_kernel.brief, m_kernel.full);
+    add(u"CPU"_s, briefCpu(m_cpuModel), m_cpuModel);
+    QStringList cards;
+    QStringList names;
+    for (const Card &one : std::as_const(m_cards)) {
+        if (!one.device.isEmpty() && !one.hardware.brief.isEmpty()) {
+            cards.append(one.hardware.brief);
+            names.append(one.hardware.full);
+        }
     }
-    if (memoryTotal() > 0) {
-        lines.append(t("%1 GB of memory", "%1 GB di memoria").arg(Format::number(memoryTotal() / Format::GiB, 0)));
+    add(u"GPU"_s, cards.join(u" + "_s), names.join(u'\n'));
+    if (const double total = memoryTotal(); total > 0) {
+        add(t("Memory", "Memoria"), Format::number(total / Format::GiB, 0) + u" GB"_s, card(u"memory"_s)->hardware.full);
     }
-    lines.append(t("on for %1", "acceso da %1").arg(Format::duration(Proc::uptime())));
-    return lines.join(u'\n');
+    add(t("On for", "Acceso da"), Format::duration(Proc::uptime()));
+    if (list != m_about) {
+        m_about = list;
+        Q_EMIT aboutChanged();
+    }
 }
