@@ -18,12 +18,12 @@ Item {
     required property Monitor monitor
     required property Look look
 
-    readonly property real figureWidth: Math.max(80, Math.min(112, Math.round(list.width * 0.112)))
+    readonly property real figureWidth: Math.round(Math.max(80 + 48 * (look.grow - 1), Math.min(112 * look.grow, list.width * 0.112)))
     // in a small window the last columns make room for the names (the side panel still has their figures)
-    readonly property int room: Math.max(2, Math.min(5, Math.floor((list.width - 230) / figureWidth)))
+    readonly property int room: Math.max(2, Math.min(5, Math.floor((list.width - 230 - 120 * (look.grow - 1)) / figureWidth)))
     // (the one the list is in the order of is always there)
     readonly property var shown: [0, 1, 2, 3, 4].filter(i => i < room - (monitor.sortColumn >= room ? 1 : 0) || i === monitor.sortColumn)
-    readonly property bool narrow: width < 960
+    readonly property bool narrow: width < 960 * look.grow
     property bool folded // the side panel, where there is little room
     readonly property var columns: [
         look.t("CPU", "CPU"),
@@ -140,7 +140,7 @@ Item {
         leftPadding: 4
         rightPadding: 9
         contentItem: Column {
-            topPadding: head.total ? 0 : 12
+            topPadding: head.total ? 0 : Math.max(12, page.look.textLine / 2)
             QQC2.Label {
                 visible: head.total !== ""
                 width: parent.width
@@ -229,7 +229,7 @@ Item {
             Item { Layout.fillWidth: true }
             Rectangle {
                 implicitWidth: segments.implicitWidth + 6
-                implicitHeight: 34
+                implicitHeight: segments.implicitHeight + 6
                 radius: 12
                 color: page.look.line
                 Row {
@@ -337,7 +337,7 @@ Item {
                 Row {
                     id: heads
                     anchors { top: parent.top; left: parent.left; right: parent.right; topMargin: 4; leftMargin: 10; rightMargin: 14 }
-                    height: 50
+                    height: Math.max(50, page.look.textLine + page.look.smallLine + 8)
                     Head {
                         width: parent.width - page.shown.length * page.figureWidth
                         height: parent.height
@@ -518,7 +518,8 @@ Item {
                         readonly property bool chosen: kind !== 0 && key === page.monitor.chosen
 
                         width: ListView.view.width
-                        height: kind === 0 ? 36 : indented ? 31 : page.monitor.detailed ? 34 : 40
+                        height: kind === 0 ? Math.max(36, page.look.textLine + 8) : indented ? Math.max(31, page.look.textLine + 6)
+                            : page.monitor.detailed ? Math.max(34, page.look.textLine + 8) : Math.max(40, page.look.textLine + 12)
                         opacity: gone ? 0.5 : 1
 
                         Accessible.role: Accessible.Row
@@ -590,8 +591,9 @@ Item {
                         }
                         // (in a place of its own: it is what this list is for)
                         QQC2.Label {
+                            id: pidLabel
                             anchors { left: appIcon.right; leftMargin: 8; verticalCenter: parent.verticalCenter }
-                            width: 58
+                            width: Math.round(58 * page.look.grow)
                             visible: row.pid !== ""
                             text: row.pid
                             color: page.look.hint
@@ -599,7 +601,7 @@ Item {
                         }
                         Item {
                             id: names
-                            anchors { left: parent.left; leftMargin: row.kind === 0 ? 36 : appIcon.x + 34 + (row.pid ? 66 : 0); right: figures.left; rightMargin: 8; top: parent.top; bottom: parent.bottom }
+                            anchors { left: parent.left; leftMargin: row.kind === 0 ? 36 : appIcon.x + 34 + (row.pid ? pidLabel.width + 8 : 0); right: figures.left; rightMargin: 8; top: parent.top; bottom: parent.bottom }
                             QQC2.Label {
                                 id: nameLabel
                                 anchors.verticalCenter: parent.verticalCenter
@@ -650,7 +652,7 @@ Item {
                 monitor: page.monitor
                 look: page.look
                 Layout.fillHeight: true
-                Layout.preferredWidth: page.narrow ? 244 : 262
+                Layout.preferredWidth: page.narrow ? Math.max(244, Math.min(244 * page.look.grow, page.width * 0.34)) : 262 * page.look.grow
             }
         }
     }

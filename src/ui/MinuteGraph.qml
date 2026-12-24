@@ -56,9 +56,10 @@ Item {
             required property int index
             required property string modelData
             readonly property real apart: (graph.height - 1) / (graph.scale.length - 1)
+            readonly property real room: metrics.height * 1.4 // (the two ends stand inside the graph, nearer to the next)
             // (all of them, every second one or the two ends, by the height there is)
-            readonly property int every: apart >= metrics.height ? 1 : apart * 2 >= metrics.height ? 2 : graph.scale.length - 1
-            visible: index % every === 0
+            readonly property int every: apart >= room ? 1 : apart * 2 >= room ? 2 : graph.scale.length - 1
+            visible: index % every === 0 && (index === 0 || graph.height >= 2 * metrics.height)
             x: -7 - width
             y: Math.round(Math.max(0, Math.min(graph.height - height, apart * index - height / 2)))
             text: modelData

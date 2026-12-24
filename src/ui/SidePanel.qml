@@ -15,6 +15,8 @@ Card {
 
     required property Monitor monitor
     readonly property var app: monitor.details
+    // (with large texts in a low window, what is said about the buttons scrolls with the rest)
+    readonly property bool low: look.grow > 1 && height < 500 * look.grow
     signal done // the keyboard has nowhere to go back to here
 
     component Fact: RowLayout {
@@ -25,13 +27,13 @@ Card {
         visible: value !== ""
         Layout.fillWidth: true
         spacing: 12
-        QQC2.Label { text: fact.name; color: panel.look.hint; Layout.alignment: Qt.AlignTop }
+        QQC2.Label { text: fact.name; color: panel.look.hint; wrapMode: Text.Wrap; Layout.maximumWidth: panel.width * 0.55; Layout.alignment: Qt.AlignTop }
         QQC2.Label {
             Layout.fillWidth: true
             text: fact.value
             textFormat: Text.PlainText
             horizontalAlignment: Text.AlignRight
-            wrapMode: fact.path ? Text.WrapAnywhere : Text.NoWrap
+            wrapMode: fact.path ? Text.WrapAnywhere : panel.look.grow > 1 ? Text.Wrap : Text.NoWrap
             maximumLineCount: 2
             elide: Text.ElideRight
         }
@@ -57,6 +59,57 @@ Card {
             line: panel.look.line
             Accessible.role: Accessible.Graphic
             Accessible.name: minute.title + ": " + minute.now
+        }
+    }
+
+    // what the buttons do, or why there are none
+    component About: ColumnLayout {
+        Layout.fillWidth: true
+        spacing: 8
+        QQC2.Label {
+            visible: panel.app.allowed ?? false
+            Layout.fillWidth: true
+            wrapMode: Text.Wrap
+            color: panel.look.hint
+            font: Kirigami.Theme.smallFont
+            text: panel.app.system ? panel.look.t("It is part of the system: Close asks it to end, Force close stops it at once. You are asked before.",
+                                                  "Fa parte del sistema: Chiudi le chiede di finire, Forza chiusura la ferma subito. Prima ti viene chiesta conferma.")
+                : (panel.app.asks ? panel.look.t("Close asks it to quit and lets you save.", "Chiudi le chiede di uscire e ti lascia salvare.")
+                : panel.app.windowsKnown ? panel.look.t("Close asks it to quit.", "Chiudi le chiede di uscire.")
+                : panel.look.t("Close asks it to quit, but what is not saved may be lost.", "Chiudi le chiede di uscire, ma quello che non hai salvato può andare perso."))
+                + " " + panel.look.t("Force close stops it at once.", "Forza chiusura la ferma subito.")
+        }
+        QQC2.Label {
+            Layout.fillWidth: true
+            visible: (panel.app.allowed ?? false) && !panel.app.slow && (panel.app.slowWeak ?? false)
+            wrapMode: Text.Wrap
+            color: panel.look.hint
+            font: Kirigami.Theme.smallFont
+            text: panel.app.slowPassword
+                ? panel.look.t("Slow down does little here, and going back needs the password.", "Rallenta qui può poco, e per tornare normale serve la password.")
+                : panel.look.t("Slow down does little here: it was started together with other programs.", "Rallenta qui può poco: è stata avviata insieme ad altri programmi.")
+        }
+        Rectangle {
+            visible: !panel.app.allowed
+            Layout.fillWidth: true
+            implicitHeight: why.implicitHeight + 22
+            radius: 11
+            color: panel.look.chosen
+            QQC2.Label {
+                id: why
+                anchors { fill: parent; margins: 11 }
+                wrapMode: Text.Wrap
+                text: panel.app.mixed
+                    ? panel.look.t("These are commands of different sessions, with nothing to do with each other. To close one of them, choose it under Details.",
+                                   "Sono comandi di sessioni diverse, che non c'entrano fra loro. Per chiuderne uno, sceglilo in Dettagli.")
+                    : panel.monitor.admin === "on" && panel.app.several
+                    ? panel.look.t("There are several pieces of the system in here. Open the row, or go to Details, and choose one of them.",
+                                   "Qui dentro ci sono più pezzi del sistema. Apri la riga, o vai in Dettagli, e scegline uno.")
+                    : panel.monitor.admin === "on"
+                    ? panel.look.t("It is the heart of the system: not even the administrator can close it from here.", "È il cuore del sistema: da qui non può chiuderlo nemmeno l'amministratore.")
+                    : panel.look.t("It is part of the system: without it the desktop may stop working. That is why there is no Close button here.",
+                                   "Fa parte del sistema: se si chiude, il desktop può smettere di funzionare. Per questo qui non c'è il pulsante Chiudi.")
+            }
         }
     }
 
@@ -140,6 +193,7 @@ Card {
                 Fact { name: panel.look.t("Running for", "Aperta da"); value: panel.app.since ?? "" }
                 Fact { name: panel.look.t("Program", "Programma"); value: panel.app.program ?? ""; path: true }
             }
+            About { visible: panel.low }
         }
     }
 
@@ -165,7 +219,7 @@ Card {
             QQC2.AbstractButton {
                 id: closeButton
                 Layout.fillWidth: true
-                implicitHeight: 36
+                implicitHeight: Math.max(36, panel.look.textLine + 12)
                 leftPadding: 12
                 rightPadding: 12
                 hoverEnabled: true
@@ -195,10 +249,17 @@ Card {
                 Accessible.name: whole.text
                 onClicked: panel.monitor.close()
             }
-            RowLayout {
+            GridLayout {
+                id: pair
                 Layout.fillWidth: true
-                spacing: 8
+                // (one under the other where the words have no room)
+                columns: Math.max(slowWords.width, forceWords.width) + 8 <= (parent.width - 8) / 2 ? 2 : 1
+                columnSpacing: 8
+                rowSpacing: 8
+                TextMetrics { id: slowWords; font: forceButton.font; text: slowButton.text }
+                TextMetrics { id: forceWords; font: forceButton.font; text: forceButton.text }
                 QQC2.Button {
+                    id: slowButton
                     Layout.fillWidth: true
                     Layout.preferredWidth: 1
                     text: panel.app.slow ? panel.look.t("Normal speed", "Torna normale") : panel.look.t("Slow down", "Rallenta")
@@ -213,57 +274,17 @@ Card {
                     onClicked: panel.monitor.askForceClose()
                 }
             }
-            QQC2.Label {
-                Layout.fillWidth: true
-                wrapMode: Text.Wrap
-                color: panel.look.hint
-                font: Kirigami.Theme.smallFont
-                text: panel.app.system ? panel.look.t("It is part of the system: Close asks it to end, Force close stops it at once. You are asked before.",
-                                                      "Fa parte del sistema: Chiudi le chiede di finire, Forza chiusura la ferma subito. Prima ti viene chiesta conferma.")
-                    : (panel.app.asks ? panel.look.t("Close asks it to quit and lets you save.", "Chiudi le chiede di uscire e ti lascia salvare.")
-                    : panel.app.windowsKnown ? panel.look.t("Close asks it to quit.", "Chiudi le chiede di uscire.")
-                    : panel.look.t("Close asks it to quit, but what is not saved may be lost.", "Chiudi le chiede di uscire, ma quello che non hai salvato può andare perso."))
-                    + " " + panel.look.t("Force close stops it at once.", "Forza chiusura la ferma subito.")
-            }
-            QQC2.Label {
-                Layout.fillWidth: true
-                visible: !panel.app.slow && (panel.app.slowWeak ?? false)
-                wrapMode: Text.Wrap
-                color: panel.look.hint
-                font: Kirigami.Theme.smallFont
-                text: panel.app.slowPassword
-                    ? panel.look.t("Slow down does little here, and going back needs the password.", "Rallenta qui può poco, e per tornare normale serve la password.")
-                    : panel.look.t("Slow down does little here: it was started together with other programs.", "Rallenta qui può poco: è stata avviata insieme ad altri programmi.")
-            }
+            About { visible: !panel.low }
         }
-        Rectangle {
-            visible: (panel.app.present ?? false) && !panel.app.allowed
-            Layout.fillWidth: true
-            implicitHeight: why.implicitHeight + 22
-            radius: 11
-            color: panel.look.chosen
-            QQC2.Label {
-                id: why
-                anchors { fill: parent; margins: 11 }
-                wrapMode: Text.Wrap
-                text: panel.app.mixed
-                    ? panel.look.t("These are commands of different sessions, with nothing to do with each other. To close one of them, choose it under Details.",
-                                   "Sono comandi di sessioni diverse, che non c'entrano fra loro. Per chiuderne uno, sceglilo in Dettagli.")
-                    : panel.monitor.admin === "on" && panel.app.several
-                    ? panel.look.t("There are several pieces of the system in here. Open the row, or go to Details, and choose one of them.",
-                                   "Qui dentro ci sono più pezzi del sistema. Apri la riga, o vai in Dettagli, e scegline uno.")
-                    : panel.monitor.admin === "on"
-                    ? panel.look.t("It is the heart of the system: not even the administrator can close it from here.", "È il cuore del sistema: da qui non può chiuderlo nemmeno l'amministratore.")
-                    : panel.look.t("It is part of the system: without it the desktop may stop working. That is why there is no Close button here.",
-                                   "Fa parte del sistema: se si chiude, il desktop può smettere di funzionare. Per questo qui non c'è il pulsante Chiudi.")
-            }
-        }
+        About { visible: !panel.low && panel.app.allowed === false }
         QQC2.Button {
             Layout.fillWidth: true
             visible: (panel.app.system ?? false) && !panel.app.allowed && ["off", "asking"].includes(panel.monitor.admin)
             enabled: panel.monitor.admin === "off"
             icon.name: "system-lock-screen-symbolic"
-            text: panel.look.t("Manage as administrator…", "Come amministratore…")
+            TextMetrics { id: adminWords; font: forceButton.font; text: panel.look.t("Manage as administrator…", "Come amministratore…") }
+            // (and the lock and the edges)
+            text: panel.look.grow > 1 && adminWords.width + 50 > parent.width ? panel.look.t("Administrator…", "Amministratore…") : adminWords.text
             Accessible.name: panel.look.t("Manage as administrator…", "Gestisci come amministratore…")
             onClicked: panel.monitor.startAdmin()
         }
@@ -298,7 +319,7 @@ Card {
         property bool gentle
         parent: QQC2.Overlay.overlay
         anchors.centerIn: parent
-        width: Math.min(440, parent.width - 40)
+        width: Math.min(440 * panel.look.grow, parent.width - 40)
         padding: 20
         modal: true
         dim: true

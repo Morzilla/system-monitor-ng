@@ -4,7 +4,7 @@
 */
 // sysmondrive OUTDIR WxH ACTION…: the program's window, driven with real mouse and key events. Only for a hidden
 // compositor: see hidden.sh.
-//   rclick:TEXT (the first of that name, in the list)  click:TEXT  dclick:TEXT  hover:TEXT  away  key:NAME  type:TEXT  wait:MS  shot:NAME  save:FILE.csv|png  texts  rows[:MOST]  sh:COMMAND  load:MS (own CPU)  minimize  restore
+//   rclick:TEXT (the first of that name, in the list)  click:TEXT  dclick:TEXT  hover:TEXT  away  key:NAME  type:TEXT  wait:MS  size:WxH  part:ID (of the performance page)  shot:NAME  save:FILE.csv|png  texts  check (texts that lie on each other or come out of their card)  boxes  rows[:MOST]  sh:COMMAND  load:MS (own CPU)  minimize  restore
 #include "admin.h"
 #include "monitor.h"
 #include "procinfo.h"
@@ -20,6 +20,7 @@
 #include <QTest>
 #include <QTextStream>
 
+#include <private/qquickitem_p.h>
 #include <qpa/qwindowsysteminterface.h>
 
 #include <ctime>
@@ -67,6 +68,97 @@ void texts(QQuickItem *item, QTextStream &out)
     const auto children = item->childItems();
     for (QQuickItem *child : children) {
         texts(child, out);
+    }
+}
+
+// a text as it is painted, in the window, and what it has to stay in
+struct Painted {
+    QString text;
+    QRectF at;
+    QRectF frame; // the nearest box with a visible ground or edge
+    QQuickItem *layer; // the popup it is in, if any
+};
+
+void painted(QQuickItem *item, QRectF seen, QRectF frame, QQuickItem *layer, QList<Painted> &found)
+{
+    // (culled: a row the list keeps to use again)
+    if (!item->isVisible() || item->opacity() == 0 || QQuickItemPrivate::get(item)->culled) {
+        return;
+    }
+    const QRectF here = item->mapRectToScene(QRectF(0, 0, item->width(), item->height()));
+    if (item->clip()) {
+        seen &= here;
+    }
+    if (item->inherits("QQuickOverlay")) {
+        layer = item;
+    } else if (layer && layer->inherits("QQuickOverlay")) {
+        layer = item;
+    }
+    const QString text = item->property("text").toString();
+    if (item->inherits("QQuickText") && !text.isEmpty()) {
+        const qreal width = item->property("contentWidth").toReal();
+        const qreal height = item->property("contentHeight").toReal();
+        const int across = item->property("effectiveHorizontalAlignment").toInt();
+        const int down = item->property("verticalAlignment").toInt();
+        const qreal x = across & Qt::AlignRight ? item->width() - width : across & Qt::AlignHCenter ? (item->width() - width) / 2 : 0;
+        const qreal y = down & Qt::AlignBottom ? item->height() - height : down & Qt::AlignVCenter ? (item->height() - height) / 2 : 0;
+        const QRectF at = item->mapRectToScene(QRectF(x, y, width, height)) & seen;
+        if (at.width() > 4 && at.height() > 4) {
+            found.append({text, at, frame, layer});
+        }
+    }
+    // (a control's ground is a child of it beside the text: the control itself is the box then)
+    auto *ground = item->property("background").value<QQuickItem *>();
+    if ((ground && ground->isVisible()) || (item->inherits("QQuickRectangle") && item->height() > 20)) {
+        frame = here;
+    }
+    const auto children = item->childItems();
+    for (QQuickItem *child : children) {
+        painted(child, seen, frame, layer, found);
+    }
+}
+
+int check(QQuickWindow *window, QTextStream &out)
+{
+    QList<Painted> all;
+    const QRectF whole(0, 0, window->width(), window->height());
+    painted(window->contentItem(), QRectF(-1e4, -1e4, 2e4, 2e4), whole, nullptr, all);
+    int wrong = 0;
+    const auto say = [&out, &wrong](const Painted &one, const QString &what) {
+        ++wrong;
+        out << "  WRONG \"" << one.text.left(60) << "\" [" << int(one.at.x()) << ',' << int(one.at.y()) << ' ' << int(one.at.width()) << 'x' << int(one.at.height()) << "] " << what << '\n';
+    };
+    for (qsizetype i = 0; i < all.size(); ++i) {
+        const Painted &one = all[i];
+        const QRectF over = one.at - QMarginsF(1.5, 1.5, 1.5, 1.5);
+        if (!one.frame.contains(over)) {
+            say(one, u"comes out of its box %1,%2 %3x%4"_s.arg(int(one.frame.x())).arg(int(one.frame.y())).arg(int(one.frame.width())).arg(int(one.frame.height())));
+        }
+        if (!whole.contains(over)) {
+            say(one, u"comes out of the window"_s);
+        }
+        for (qsizetype j = i + 1; j < all.size(); ++j) {
+            const QRectF both = one.at & all[j].at;
+            if (one.layer == all[j].layer && both.width() > 2 && both.height() > 2) {
+                say(one, u"lies on \"%1\" by %2x%3"_s.arg(all[j].text.left(60)).arg(int(both.width())).arg(int(both.height())));
+            }
+        }
+    }
+    return wrong;
+}
+
+// where everything is, to compare two versions
+void boxes(QQuickItem *item, QTextStream &out)
+{
+    if (!item->isVisible() || QQuickItemPrivate::get(item)->culled) {
+        return;
+    }
+    const QRectF at = item->mapRectToScene(QRectF(0, 0, item->width(), item->height()));
+    const QString kind = QString::fromLatin1(item->metaObject()->className()).section(u"_QML"_s, 0, 0);
+    out << "  box " << kind << ' ' << at.x() << ',' << at.y() << ' ' << at.width() << 'x' << at.height() << ' ' << item->property("text").toString().simplified().left(40) << '\n';
+    const auto children = item->childItems();
+    for (QQuickItem *child : children) {
+        boxes(child, out);
     }
 }
 
@@ -134,6 +226,13 @@ int main(int argc, char **argv)
             }
             QTest::qWait(400);
             out << action << ' ' << value << " at " << at.x() << ',' << at.y() << '\n';
+        } else if (action == "size"_L1) {
+            window->resize(value.section(u'x', 0, 0).toInt(), value.section(u'x', 1).toInt());
+            QTest::qWait(500);
+        } else if (action == "part"_L1) {
+            auto *page = window->findChild<QQuickItem *>(u"performancePage"_s);
+            page->property("machine").value<QObject *>()->setProperty("chosen", value);
+            QTest::qWait(700);
         } else if (action == "minimize"_L1) {
             window->showMinimized();
             QTest::qWait(300);
@@ -173,6 +272,11 @@ int main(int argc, char **argv)
             QTest::qWait(500);
         } else if (action == "texts"_L1) {
             texts(window->contentItem(), out);
+        } else if (action == "boxes"_L1) {
+            out << "boxes " << value << '\n';
+            boxes(window->contentItem(), out);
+        } else if (action == "check"_L1) {
+            out << "check " << value << ": " << check(window, out) << " wrong at " << window->width() << 'x' << window->height() << '\n';
         } else if (action == "rows"_L1) {
             out << "held " << monitor->held() << " chosen " << monitor->chosen() << " totals " << monitor->totals().join(u" | "_s) << " message " << monitor->message() << '\n';
             const int most = value.isEmpty() ? monitor->rows()->rowCount() : std::min(value.toInt(), monitor->rows()->rowCount());

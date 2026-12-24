@@ -14,8 +14,8 @@ Kirigami.AbstractApplicationWindow {
     id: root
 
     title: (page === "processes" ? look.t("Processes", "Processi") : look.t("Performance", "Prestazioni")) + " — " + look.t("System Monitor NG", "Monitor di sistema NG")
-    width: Math.min(Screen.desktopAvailableWidth, 1360)
-    height: Math.min(Screen.desktopAvailableHeight, 840)
+    width: Math.min(Screen.desktopAvailableWidth, 1360 * look.grow)
+    height: Math.min(Screen.desktopAvailableHeight, 840 * look.grow)
     minimumWidth: 900
     minimumHeight: 560
     // (shown by the program, once it is where it was)
@@ -23,7 +23,7 @@ Kirigami.AbstractApplicationWindow {
 
     property string page: "processes"
     // (the names of the pages make room for the list in a small window)
-    readonly property bool narrow: width < 1080
+    readonly property bool narrow: width < 1080 * look.grow
 
     Look { id: look }
     Monitor {
@@ -53,7 +53,7 @@ Kirigami.AbstractApplicationWindow {
         property string iconName
         property bool current: root.page === name
         Layout.fillWidth: true
-        implicitHeight: 38
+        implicitHeight: Math.max(38, look.textLine + 12)
         hoverEnabled: true
         focusPolicy: Qt.StrongFocus
         property string tip: text
@@ -108,7 +108,7 @@ Kirigami.AbstractApplicationWindow {
 
         Rectangle {
             Layout.fillHeight: true
-            Layout.preferredWidth: (root.narrow ? 58 : 206) + sideCard.inside
+            Layout.preferredWidth: (root.narrow ? 58 : Math.round(206 * look.grow)) + sideCard.inside
             color: sideCard.styled ? "transparent" : look.dark ? Qt.rgba(1, 1, 1, 0.05) : Qt.rgba(1, 1, 1, 0.30)
             topRightRadius: 14
             SideCard {
@@ -154,7 +154,7 @@ Kirigami.AbstractApplicationWindow {
                         id: infoPopup
                         x: infoButton.width + 12
                         y: infoButton.height - height
-                        width: 272
+                        width: Math.min(272 * look.grow, root.width - 100)
                         height: Math.min(implicitHeight, root.height - 24)
                         margins: 12
                         topPadding: 6

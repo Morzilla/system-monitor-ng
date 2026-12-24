@@ -18,6 +18,14 @@ Item {
         return italian ? it : en;
     }
 
+    // How much larger the texts are than the 10 points this was drawn with (never less than 1). Widths that hold a text
+    // are multiplied by it, and a window counts as narrow sooner; heights come from the lines themselves.
+    readonly property real grow: Math.max(1, Kirigami.Theme.defaultFont.pointSize / 10)
+    readonly property real textLine: textMetrics.height
+    readonly property real smallLine: smallMetrics.height
+    FontMetrics { id: textMetrics; font: Kirigami.Theme.defaultFont }
+    FontMetrics { id: smallMetrics; font: Kirigami.Theme.smallFont }
+
     // (the glass gives its windows a background with no alpha: here it is the colour that counts)
     readonly property color base: Qt.rgba(Kirigami.Theme.backgroundColor.r, Kirigami.Theme.backgroundColor.g, Kirigami.Theme.backgroundColor.b, 1)
     readonly property bool dark: Kirigami.ColorUtils.brightnessForColor(base) === Kirigami.ColorUtils.Dark

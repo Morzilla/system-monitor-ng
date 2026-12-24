@@ -11,7 +11,7 @@ QQC2.AbstractButton {
     id: segment
     property bool on
     required property Look look
-    implicitHeight: 28
+    implicitHeight: Math.max(28, look.textLine + 4)
     leftPadding: 14
     rightPadding: 14
     hoverEnabled: true
