@@ -1,16 +1,22 @@
 # SPDX-License-Identifier: CC0-1.0
-# (commit and snapdate: to be set to the commit that is packaged)
-%global commit      0000000000000000000000000000000000000000
+%global commit      17bcb6d8496abbe236beb1118f17dcad03b0fa58
 %global shortcommit %(c=%{commit}; echo ${c:0:7})
-%global snapdate    202612220000
+%global snapdate    202612231902
 # snapdate: date and time of the commit (YYYYMMDDHHMM), so that two snapshots of one day sort in order
 
 # System Monitor NG is a program of its own (ng-system-monitor), beside the system's System Monitor, which it leaves
-# as it is.
+# as it is. Nothing here has to be told to the session: it is found by its command and its desktop file.
+# Its helper, which acts on the system's own processes with the administrator's password, is in the package: here it
+# belongs to root, as the program asks before it uses it (the desktop's installer, in a home folder, leaves it out).
+
+# The program uses private parts of Qt (a header of its windows', to open where it was left, and what registers its QML
+# types), so the package requires the Qt minor version it was built with. When a Fedora moves to a new one, the same
+# sources are built again with the macro qtbuilt set to ".qt6.13" before this spec. It must be a fixed text: a value
+# read from the build root changes the source package's name between mock's two passes and the build fails.
 
 Name:           system-monitor-ng
 Version:        0.1.0^%{snapdate}git%{shortcommit}
-Release:        1%{?dist}
+Release:        1%{?qtbuilt}%{?dist}
 Summary:        See what is using the computer, for the NG desktop
 License:        GPL-2.0-or-later
 URL:            https://github.com/Morzilla/system-monitor-ng
@@ -18,12 +24,12 @@ Source0:        %{url}/archive/%{commit}/system-monitor-ng-%{shortcommit}.tar.gz
 
 BuildRequires:  cmake >= 3.20
 BuildRequires:  gcc-c++
-BuildRequires:  extra-cmake-modules
+BuildRequires:  extra-cmake-modules >= 6.20
 BuildRequires:  desktop-file-utils
-BuildRequires:  qt6-qtbase-devel
+BuildRequires:  qt6-qtbase-devel >= 6.8
 BuildRequires:  qt6-qtbase-private-devel
 BuildRequires:  qt6-qtdeclarative-devel
-BuildRequires:  cmake(KF6Config)
+BuildRequires:  cmake(KF6Config) >= 6.20
 BuildRequires:  cmake(KF6CoreAddons)
 BuildRequires:  cmake(KF6DBusAddons)
 BuildRequires:  cmake(KF6I18n)
@@ -34,7 +40,7 @@ BuildRequires:  cmake(KSysGuard)
 BuildRequires:  cmake(KWayland)
 BuildRequires:  pkgconfig(libudev)
 # (used at run time: the pages' controls, and the service that has the machine's sensors)
-Requires:       kf6-kirigami
+Requires:       kf6-kirigami >= 6.20
 Requires:       kf6-qqc2-desktop-style
 Requires:       ksystemstats
 # (asks for the administrator's password)
@@ -75,5 +81,5 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/org.ng.systemmonitor.
 %{_datadir}/applications/org.ng.systemmonitor.desktop
 
 %changelog
-* Tue Dec 22 2026 Morzilla <3956663+Morzilla@users.noreply.github.com> - 0.1.0^202612220000git0000000-1
+* Thu Dec 24 2026 Morzilla <3956663+Morzilla@users.noreply.github.com> - 0.1.0^202612231902git17bcb6d-1
 - First package
