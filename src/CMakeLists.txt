@@ -36,6 +36,7 @@ set(pages
     ui/Main.qml
     ui/ProcessesPage.qml
     ui/PerformancePage.qml
+    ui/KeyScrollView.qml
     ui/Segment.qml
     ui/IconButton.qml
     ui/SaveDialog.qml

@@ -388,36 +388,15 @@ Item {
                         QQC2.Label { id: partNow; Layout.row: 0; Layout.column: 3; Layout.alignment: Qt.AlignBaseline; text: page.part.now ?? ""; font.pointSize: Kirigami.Theme.defaultFont.pointSize * (page.tight && page.look.grow > 1 ? 1.8 : 2.4); font.weight: Font.DemiBold }
                     }
                     // a graph for each of the processor's cores, with a line for each thing it can do at a time
-                    QQC2.ScrollView {
+                    KeyScrollView {
                         id: coreView
+                        look: page.look
                         visible: page.byCore
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         implicitHeight: 0 // (what is in it takes its height from this)
                         contentWidth: availableWidth
                         contentHeight: coreGrid.height
-                        // (the keyboard comes here only if there is something to scroll)
-                        readonly property bool scrolls: coreGrid.height > height + 1
-                        activeFocusOnTab: scrolls
-                        function scrollBy(step) {
-                            contentItem.contentY = Math.max(0, Math.min(coreGrid.height - height, contentItem.contentY + step));
-                        }
-                        Keys.onUpPressed: scrollBy(-56)
-                        Keys.onDownPressed: scrollBy(56)
-                        Keys.onPressed: event => {
-                            const steps = ({ [Qt.Key_PageUp]: -height * 0.9, [Qt.Key_PageDown]: height * 0.9, [Qt.Key_Home]: -Infinity, [Qt.Key_End]: Infinity });
-                            if (event.key in steps) {
-                                scrollBy(steps[event.key]);
-                                event.accepted = true;
-                            }
-                        }
-                        background: Rectangle {
-                            visible: coreView.visualFocus
-                            anchors { fill: parent; margins: -4 }
-                            radius: 12
-                            color: "transparent"
-                            border { width: 2; color: page.look.accentText }
-                        }
                         GridLayout {
                             id: coreGrid
                             readonly property int count: page.cores.length
@@ -613,14 +592,14 @@ Item {
                             TextMetrics { id: allWords; font: Kirigami.Theme.defaultFont; text: page.look.t("All processes", "Tutti i processi") }
                             Kirigami.LinkButton { id: allTop; text: page.look.grow > 1 && usersWords.width + allWords.width + 16 > parent.width ? page.look.t("All", "Tutti") : allWords.text; Accessible.name: allWords.text; color: page.look.accentText; onClicked: page.allProcesses() }
                         }
-                        QQC2.ScrollView {
+                        KeyScrollView {
                             id: userView
+                            look: page.look
                             Layout.fillWidth: true
                             Layout.fillHeight: true
                             contentWidth: availableWidth
                             contentHeight: users.height
                             rightPadding: QQC2.ScrollBar.vertical.visible ? 14 : 0
-                            background: null
                             ColumnLayout {
                                 id: users
                                 width: userView.availableWidth
@@ -672,14 +651,16 @@ Item {
                         anchors { fill: parent; leftMargin: 20; rightMargin: 20; topMargin: 14; bottomMargin: 14 }
                         spacing: 10
                         Kirigami.Heading { level: 3; text: page.look.t("In detail", "In dettaglio"); font.weight: Font.DemiBold }
-                        QQC2.ScrollView {
+                        KeyScrollView {
                             id: factView
+                            look: page.look
                             Layout.fillWidth: true
                             Layout.fillHeight: true
                             contentWidth: availableWidth
+                            contentHeight: facts.implicitHeight
                             rightPadding: QQC2.ScrollBar.vertical.visible ? 14 : 0
-                            background: null
                             ColumnLayout {
+                                id: facts
                                 width: factView.availableWidth
                                 spacing: 10
                                 GridLayout {

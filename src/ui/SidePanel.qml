@@ -123,15 +123,18 @@ Card {
         text: panel.monitor.message || (panel.monitor.chosen ? panel.look.t("It is not running any more. Choose another one.", "Non è più aperta. Scegline un'altra.") : panel.look.t("Choose an app to see more about it.", "Scegli un'app per saperne di più."))
     }
 
-    QQC2.ScrollView {
+    KeyScrollView {
         id: scroll
+        look: panel.look
+        activeFocusOnTab: panel.low && scrolls
         anchors { top: parent.top; left: parent.left; right: parent.right; bottom: actions.top; margins: 16; bottomMargin: 10 }
         visible: panel.app.present ?? false
         contentWidth: availableWidth
+        contentHeight: said.implicitHeight
         rightPadding: QQC2.ScrollBar.vertical.visible ? 14 : 0
-        background: null
 
         ColumnLayout {
+            id: said
             width: scroll.availableWidth
             spacing: 14
             RowLayout {
