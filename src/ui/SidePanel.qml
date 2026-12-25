@@ -36,6 +36,10 @@ Card {
             wrapMode: fact.path ? Text.WrapAnywhere : panel.look.grow > 1 ? Text.Wrap : Text.NoWrap
             maximumLineCount: 2
             elide: Text.ElideRight
+            HoverHandler { id: factHover }
+            QQC2.ToolTip.text: text
+            QQC2.ToolTip.visible: truncated && factHover.hovered
+            QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
         }
     }
     component Minute: ColumnLayout {
