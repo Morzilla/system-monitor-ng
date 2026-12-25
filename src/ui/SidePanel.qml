@@ -49,7 +49,7 @@ Card {
         spacing: 6
         RowLayout {
             Layout.fillWidth: true
-            QQC2.Label { Layout.fillWidth: true; text: minute.title; color: panel.look.hint; font: Kirigami.Theme.smallFont; elide: Text.ElideRight }
+            QQC2.Label { Layout.fillWidth: true; text: minute.title; color: panel.look.hint; font: Kirigami.Theme.smallFont; wrapMode: panel.look.grow > 1 ? Text.Wrap : Text.NoWrap; maximumLineCount: 2; elide: Text.ElideRight }
             QQC2.Label { text: minute.now; font.pointSize: Kirigami.Theme.smallFont.pointSize; font.weight: Font.DemiBold }
         }
         MinuteGraph {

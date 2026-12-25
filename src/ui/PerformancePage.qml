@@ -195,6 +195,8 @@ Item {
                     text: page.look.t("Performance", "Prestazioni")
                     level: 1
                     font.weight: Font.DemiBold
+                    fontSizeMode: Text.HorizontalFit
+                    minimumPointSize: 10
                     elide: Text.ElideRight
                 }
                 IconButton {
@@ -289,7 +291,7 @@ Item {
                             contentItem: RowLayout {
                                 spacing: 12
                                 Rectangle {
-                                    implicitWidth: 76
+                                    implicitWidth: page.tight && page.look.grow > 1 ? 48 : 76
                                     implicitHeight: 42
                                     radius: 7
                                     color: "transparent"
@@ -345,7 +347,7 @@ Item {
                         columnSpacing: 12
                         rowSpacing: 8
                         Kirigami.Heading { id: partTitle; Layout.row: 0; Layout.column: 0; level: 2; text: page.part.title ?? ""; font.weight: Font.DemiBold; Layout.alignment: Qt.AlignBaseline }
-                        QQC2.Label { Layout.row: 0; Layout.column: 1; Layout.fillWidth: true; Layout.alignment: Qt.AlignBaseline; text: page.part.model ?? ""; textFormat: Text.PlainText; color: page.look.hint; elide: Text.ElideRight }
+                        QQC2.Label { Layout.row: 0; Layout.column: 1; Layout.fillWidth: true; Layout.alignment: Qt.AlignBaseline; text: page.part.model ?? ""; textFormat: Text.PlainText; color: page.look.hint; elide: Text.ElideRight; opacity: page.look.grow > 1 && truncated && width < 60 * page.look.grow ? 0 : 1 } // (not a lone "…": its card has it too)
                         Rectangle {
                             id: waysBox
                             visible: page.part.id === "cpu"
@@ -391,7 +393,9 @@ Item {
                         visible: page.byCore
                         Layout.fillWidth: true
                         Layout.fillHeight: true
+                        implicitHeight: 0 // (what is in it takes its height from this)
                         contentWidth: availableWidth
+                        contentHeight: coreGrid.height
                         // (the keyboard comes here only if there is something to scroll)
                         readonly property bool scrolls: coreGrid.height > height + 1
                         activeFocusOnTab: scrolls
@@ -420,13 +424,15 @@ Item {
                             function leastHeight(rows) {
                                 return rows * Math.max(48, page.look.smallLine + 28) + (rows - 1) * rowSpacing;
                             }
-                            // as near as can be to cells twice as wide as high
+                            // (two figures stand beside the name)
+                            readonly property real leastWidth: (page.look.grow > 1 && !page.byThread && page.machine.twoThreads !== "" ? 100 : 84) * page.look.grow
+                            // as near as can be to cells twice as wide as high (of the whole view: its bars come by this)
                             readonly property int across: {
                                 let best = 2;
                                 let least = Infinity;
-                                for (let n = 2; n <= Math.max(2, Math.floor(coreView.availableWidth / (84 * page.look.grow))); ++n) {
-                                    const high = coreView.availableHeight / Math.ceil(count / n);
-                                    const off = Math.abs(Math.log(coreView.availableWidth / n / Math.max(1, high) / 2)) + (count % n ? 0.4 : 0) + (coreView.availableHeight < leastHeight(Math.ceil(count / n)) ? 1 : 0); // (rather than having to scroll)
+                                for (let n = 2; n <= Math.max(2, Math.floor(coreView.width / leastWidth)); ++n) {
+                                    const high = coreView.height / Math.ceil(count / n);
+                                    const off = Math.abs(Math.log(coreView.width / n / Math.max(1, high) / 2)) + (count % n ? 0.4 : 0) + (coreView.height < leastHeight(Math.ceil(count / n)) ? 1 : 0); // (rather than having to scroll)
                                     if (off < least) {
                                         least = off;
                                         best = n;
@@ -435,7 +441,7 @@ Item {
                                 return Math.min(best, Math.max(1, count));
                             }
                             width: coreView.availableWidth
-                            height: Math.max(coreView.availableHeight, leastHeight(Math.ceil(count / across)))
+                            height: Math.max(coreView.height, leastHeight(Math.ceil(count / across)))
                             columns: across
                             columnSpacing: 10
                             rowSpacing: 8
@@ -602,10 +608,10 @@ Item {
                         spacing: 6
                         RowLayout {
                             Layout.fillWidth: true
-                            Kirigami.Heading { id: usersTitle; Layout.fillWidth: true; level: 3; text: page.look.t("Who uses the most", "Chi ne usa di più"); font.weight: Font.DemiBold; elide: Text.ElideRight }
-                            TextMetrics { id: usersWords; font: usersTitle.font; text: usersTitle.text }
+                            Kirigami.Heading { id: usersTitle; Layout.fillWidth: true; level: 3; text: page.look.grow > 1 && usersWords.width + allTop.implicitWidth + 16 > parent.width ? page.look.t("Top apps", "In testa") : usersWords.text; font.weight: Font.DemiBold; elide: Text.ElideRight }
+                            TextMetrics { id: usersWords; font: usersTitle.font; text: page.look.t("Who uses the most", "Chi ne usa di più") }
                             TextMetrics { id: allWords; font: Kirigami.Theme.defaultFont; text: page.look.t("All processes", "Tutti i processi") }
-                            Kirigami.LinkButton { text: page.look.grow > 1 && usersWords.width + allWords.width + 16 > parent.width ? page.look.t("All", "Tutti") : allWords.text; Accessible.name: allWords.text; color: page.look.accentText; onClicked: page.allProcesses() }
+                            Kirigami.LinkButton { id: allTop; text: page.look.grow > 1 && usersWords.width + allWords.width + 16 > parent.width ? page.look.t("All", "Tutti") : allWords.text; Accessible.name: allWords.text; color: page.look.accentText; onClicked: page.allProcesses() }
                         }
                         QQC2.ScrollView {
                             id: userView
@@ -641,7 +647,7 @@ Item {
                                     color: page.look.hint
                                     font: Kirigami.Theme.smallFont
                                     wrapMode: Text.Wrap
-                                    maximumLineCount: 2
+                                    maximumLineCount: page.look.grow > 1 ? 6 : 2
                                     elide: Text.ElideRight
                                 }
                                 QQC2.Label {
@@ -678,7 +684,7 @@ Item {
                                 spacing: 10
                                 GridLayout {
                                     Layout.fillWidth: true
-                                    columns: width < 120 * page.look.grow ? 1 : 2
+                                    columns: page.look.grow > 1 && width < 140 * page.look.grow ? 1 : 2
                                     columnSpacing: 16
                                     rowSpacing: 12
                                     uniformCellWidths: true

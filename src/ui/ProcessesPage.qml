@@ -146,6 +146,8 @@ Item {
                 width: parent.width
                 horizontalAlignment: Text.AlignRight
                 text: head.total
+                fontSizeMode: Text.HorizontalFit // (as the figures under it)
+                minimumPointSize: 6
                 elide: Text.ElideLeft
                 font.weight: Font.DemiBold
                 font.features: { "tnum": 1 }
@@ -601,7 +603,7 @@ Item {
                         }
                         Item {
                             id: names
-                            anchors { left: parent.left; leftMargin: row.kind === 0 ? 36 : appIcon.x + 34 + (row.pid ? pidLabel.width + 8 : 0); right: figures.left; rightMargin: 8; top: parent.top; bottom: parent.bottom }
+                            anchors { left: parent.left; leftMargin: row.kind === 0 ? 36 : appIcon.x + 34 + (row.pid ? pidLabel.width + 8 : 0); right: row.kind === 0 && row.expanded ? parent.right : figures.left; rightMargin: 8; top: parent.top; bottom: parent.bottom }
                             QQC2.Label {
                                 id: nameLabel
                                 anchors.verticalCenter: parent.verticalCenter

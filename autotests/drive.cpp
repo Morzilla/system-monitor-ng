@@ -4,7 +4,7 @@
 */
 // sysmondrive OUTDIR WxH ACTION…: the program's window, driven with real mouse and key events. Only for a hidden
 // compositor: see hidden.sh.
-//   rclick:TEXT (the first of that name, in the list)  click:TEXT  dclick:TEXT  hover:TEXT  away  key:NAME  type:TEXT  wait:MS  size:WxH  part:ID (of the performance page)  shot:NAME  save:FILE.csv|png  texts  check (texts that lie on each other or come out of their card)  boxes  rows[:MOST]  sh:COMMAND  load:MS (own CPU)  minimize  restore
+//   rclick:TEXT (the first of that name, in the list)  click:TEXT  dclick:TEXT  hover:TEXT  wheel:TEXT (down to the end of what is there)  away  key:NAME  type:TEXT  wait:MS  size:WxH  part:ID (of the performance page)  shot:NAME  save:FILE.csv|png  texts  check (texts that lie on each other or come out of their card)  boxes  rows[:MOST]  sh:COMMAND  load:MS (own CPU)  minimize  restore
 #include "admin.h"
 #include "monitor.h"
 #include "procinfo.h"
@@ -208,7 +208,7 @@ int main(int argc, char **argv)
     for (const QString &argument : arguments.mid(3)) {
         const QString action = argument.section(u':', 0, 0);
         const QString value = argument.section(u':', 1);
-        if (action == "click"_L1 || action == "hover"_L1 || action == "dclick"_L1 || action == "rclick"_L1) {
+        if (action == "click"_L1 || action == "hover"_L1 || action == "dclick"_L1 || action == "rclick"_L1 || action == "wheel"_L1) {
             QQuickItem *item = find(window->contentItem(), value, action == "rclick"_L1);
             if (!item) {
                 out << "NOT FOUND " << value << '\n';
@@ -219,6 +219,11 @@ int main(int argc, char **argv)
             QTest::qWait(50);
             if (action == "click"_L1) {
                 QTest::mouseClick(window, Qt::LeftButton, {}, at);
+            } else if (action == "wheel"_L1) {
+                for (int turn = 0; turn < 30; ++turn) {
+                    QTest::wheelEvent(window, at, {0, -120});
+                    QTest::qWait(10);
+                }
             } else if (action == "rclick"_L1) {
                 QTest::mouseClick(window, Qt::RightButton, {}, at);
             } else if (action == "dclick"_L1) {
@@ -276,6 +281,7 @@ int main(int argc, char **argv)
             out << "boxes " << value << '\n';
             boxes(window->contentItem(), out);
         } else if (action == "check"_L1) {
+            window->grabWindow(); // (what has just come gets its place)
             out << "check " << value << ": " << check(window, out) << " wrong at " << window->width() << 'x' << window->height() << '\n';
         } else if (action == "rows"_L1) {
             out << "held " << monitor->held() << " chosen " << monitor->chosen() << " totals " << monitor->totals().join(u" | "_s) << " message " << monitor->message() << '\n';
