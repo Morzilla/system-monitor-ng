@@ -58,6 +58,7 @@ qt_add_qml_module(sysmonui
         machine.cpp machine.h
         monitor.cpp monitor.h
         rowmodel.cpp rowmodel.h
+        sidecard.cpp sidecard.h
         windows.cpp windows.h
     QML_FILES
         ${pages}

@@ -18,8 +18,9 @@ using namespace Qt::StringLiterals;
 QString Software::computer()
 {
     const QString name = QSysInfo::machineHostName();
-    // (what one is called that nobody gave a name)
-    return name.section(u'.', 0, 0) == "localhost"_L1 ? QString() : name;
+    // (what one is called that nobody gave a name: by itself, or by the network with the number it gave)
+    static const QRegularExpression number(u"^[0-9.]+$|:"_s);
+    return name.section(u'.', 0, 0) == "localhost"_L1 || number.match(name).hasMatch() ? QString() : name;
 }
 
 Software::Name Software::distribution()

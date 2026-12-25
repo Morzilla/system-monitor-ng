@@ -108,12 +108,20 @@ Kirigami.AbstractApplicationWindow {
 
         Rectangle {
             Layout.fillHeight: true
-            Layout.preferredWidth: root.narrow ? 58 : 206
-            color: look.dark ? Qt.rgba(1, 1, 1, 0.05) : Qt.rgba(1, 1, 1, 0.30)
+            Layout.preferredWidth: (root.narrow ? 58 : 206) + sideCard.inside
+            color: sideCard.styled ? "transparent" : look.dark ? Qt.rgba(1, 1, 1, 0.05) : Qt.rgba(1, 1, 1, 0.30)
             topRightRadius: 14
+            SideCard {
+                id: sideCard
+                // (the style's card stands this much inside the side bar, for its shadow)
+                readonly property int inside: styled ? 6 : 0
+                anchors.fill: parent
+            }
             ColumnLayout {
                 anchors.fill: parent
                 anchors.margins: 10
+                anchors.topMargin: 10 + sideCard.inside
+                anchors.rightMargin: 10 + sideCard.inside
                 spacing: 3
                 PageButton { name: "processes"; text: look.t("Processes", "Processi"); iconName: "view-list-details-symbolic" }
                 PageButton { name: "performance"; text: look.t("Performance", "Prestazioni"); iconName: "speedometer-symbolic" }
