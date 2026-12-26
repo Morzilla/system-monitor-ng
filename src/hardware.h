@@ -7,6 +7,7 @@
 #pragma once
 
 #include <QHash>
+#include <QList>
 #include <QString>
 
 namespace Hardware
@@ -25,4 +26,17 @@ Name disk();
 Name network(const QString &interface);
 /** without the maker's long name and what everybody knows of such a card */
 QString shortNetwork(const QString &model);
+
+/** a graphics card as the kernel has it */
+struct Graphics {
+    QString folder{}; // in /sys
+    bool copy = false; // a part of another one, set aside for a virtual machine (SR-IOV)
+};
+/** in the order the sensors number them: the first is gpu0 */
+QList<Graphics> graphics(const QString &devices = QStringLiteral("/sys/bus/pci/devices"));
+/**
+ * What the sensor's percentage is to be multiplied by. Intel's xe driver counts as the whole only the computer's own
+ * share of the time: with one copy set aside, in use or not, half of it, and a card half busy is said to be at 100%.
+ */
+double graphicsShare(const QString &folder);
 }

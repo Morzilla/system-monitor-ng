@@ -24,6 +24,7 @@
 #include <QStorageInfo>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <optional>
 
@@ -66,6 +67,11 @@ struct Machine::Metric {
             }
         }
         sensor.setEnabled(enabled);
+    }
+    void forget(Over over)
+    {
+        means[size_t(over)].total = 0;
+        means[size_t(over)].count = 0;
     }
     bool fresh() const
     {
@@ -221,6 +227,9 @@ Machine::Machine(QObject *parent)
     m_signature = deviceSignature();
     look();
 
+    m_letGo.setSingleShot(true);
+    m_letGo.setInterval(std::chrono::minutes(5));
+    connect(&m_letGo, &QTimer::timeout, this, &Machine::letGo);
     m_askAgain.setSingleShot(true);
     connect(&m_askAgain, &QTimer::timeout, this, [this] {
         if (!value(u"cpu/all/usage"_s)) {
@@ -384,6 +393,14 @@ void Machine::sensorsFound(const QStringList &ids)
 void Machine::findCards(const QSet<QString> &all, QStringList devices)
 {
     std::sort(devices.begin(), devices.end());
+    // (what is set aside for a virtual machine is not another card)
+    const auto graphics = Hardware::graphics();
+    const auto known = [&graphics](const QString &device) {
+        return graphics.value(device.mid(7).toInt()); // (of "gpu/gpu1")
+    };
+    devices.removeIf([&known](const QString &device) {
+        return known(device).copy;
+    });
     m_gpu = devices.value(0);
     card(u"gpu"_s)->device = m_gpu;
     m_cards.removeIf([&devices](const Card &c) {
@@ -404,8 +421,12 @@ void Machine::findCards(const QSet<QString> &all, QStringList devices)
                 return c.device == device;
             })) {
             const QString number = device.mid(7); // (of "gpu/gpu1")
-            m_cards.append({.id = u"gpu:"_s + number, .name = u"GPU %1"_s.arg(number.toInt() + 1), .title = t("Graphics card", "Scheda grafica"), .color = u"#b0563f"_s, .history = History(length()), .device = device});
+            m_cards.append({.id = u"gpu:"_s + number, .name = u"GPU %1"_s.arg(i + 1), .title = t("Graphics card", "Scheda grafica"), .color = u"#b0563f"_s, .history = History(length()), .device = device});
         }
+    }
+    for (Card &c : m_cards) {
+        c.folder = c.device.isEmpty() ? QString() : known(c.device).folder;
+        c.share = Hardware::graphicsShare(c.folder);
     }
     if (!card(m_chosen)) {
         setChosen(u"cpu"_s);
@@ -466,15 +487,32 @@ QString Machine::text(const QString &id) const
 
 void Machine::setResting(bool resting)
 {
-    m_resting = resting;
-    m_startAgain = m_startAgain || resting;
     if (resting) {
-        m_draw.stop();
-    } else {
-        m_draw.start(m_pace);
+        // Another window over this one, for a moment: whoever comes back finds the minute that has passed.
+        m_letGo.start();
+        return;
     }
+    m_letGo.stop();
     for (const auto &item : m_metrics) {
-        item.second->enable(!resting && (!item.second->onlyDetailed || m_detailed));
+        item.second->forget(Over::List); // (the list did stop, and its next mean is not to be of all this time)
+    }
+    if (m_resting) {
+        m_resting = false;
+        m_draw.start(m_pace);
+        for (const auto &item : m_metrics) {
+            item.second->enable(!item.second->onlyDetailed || m_detailed);
+        }
+    }
+    Q_EMIT updated();
+}
+
+void Machine::letGo()
+{
+    m_resting = true;
+    m_startAgain = true;
+    m_draw.stop();
+    for (const auto &item : m_metrics) {
+        item.second->enable(false);
     }
 }
 
@@ -529,7 +567,7 @@ std::optional<double> Machine::gpu(Over over) const
     std::optional<double> most;
     for (const Card &c : m_cards) {
         if (!c.device.isEmpty() && (c.device == m_gpu || fresh(c.device + u"/usage"_s))) {
-            if (const auto one = value(c.device + u"/usage"_s, over)) {
+            if (const auto one = busy(c, over)) {
                 most = std::max(most.value_or(0), *one);
             }
         }
@@ -537,8 +575,19 @@ std::optional<double> Machine::gpu(Over over) const
     return most;
 }
 
+std::optional<double> Machine::busy(const Card &graphics, Over over) const
+{
+    const auto told = value(graphics.device + u"/usage"_s, over);
+    return told ? std::optional(std::clamp(*told * graphics.share, 0.0, 100.0)) : std::nullopt;
+}
+
 void Machine::tick(int processCount)
 {
+    for (Card &c : m_cards) {
+        if (!c.folder.isEmpty()) {
+            c.share = Hardware::graphicsShare(c.folder);
+        }
+    }
     m_processes = processCount;
     ++m_ticks;
     for (const auto &item : m_metrics) {
@@ -571,7 +620,7 @@ void Machine::draw()
         item.second->settle(Over::Graph);
     }
     updateCards();
-    if (m_detailed) { // (or else nobody sees them: the list's own updates will do)
+    if (m_detailed && !m_letGo.isActive()) { // (or else nobody sees them: the list's own updates will do)
         Q_EMIT updated();
         Q_EMIT drawn();
     }
@@ -698,7 +747,7 @@ void Machine::updateCards()
         if (one.device.isEmpty()) {
             continue;
         }
-        const auto gpu = one.device == m_gpu || fresh(one.device + u"/usage"_s) ? value(one.device + u"/usage"_s) : std::nullopt;
+        const auto gpu = one.device == m_gpu || fresh(one.device + u"/usage"_s) ? busy(one, Over::Graph) : std::nullopt;
         const auto video = value(one.device + u"/usedVram"_s);
         show(one.id, gpu, Format::number(gpu.value_or(0), 0) + u'%', video ? t("%1 used", "%1 usati").arg(Format::size(*video)) : QString());
         const QString name = text(one.device + u"/name"_s);

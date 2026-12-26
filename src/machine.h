@@ -102,7 +102,7 @@ public:
     QVariantMap system() const;
     QVariantList about() const;
 
-    /** nobody is looking: the sensors are let go */
+    /** nobody is looking: the graphs go on for a while, unseen, and then the sensors are let go */
     void setResting(bool resting);
 
     /** nothing when there is no sensor for it */
@@ -145,6 +145,8 @@ private:
         QList<Part> parts{};
         bool separate = true;
         QString device{}; // of a graphics card: "gpu/gpu0"
+        QString folder{}; // and the same in /sys
+        double share = 1; // see Hardware::graphicsShare
     };
 
     struct Thread {
@@ -178,6 +180,8 @@ private:
     QString text(const QString &id) const;
     void want(const QString &id, bool onlyDetailed = false);
     Card *card(const QString &id);
+    void letGo();
+    std::optional<double> busy(const Card &graphics, Over over) const;
     void draw();
     void updateCards();
     void startAgain();
@@ -213,6 +217,7 @@ private:
     QList<Core> m_known; // the cores the graphs are of
     QTimer m_draw;
     QTimer m_askAgain;
+    QTimer m_letGo;
     int m_pace = 500;
     bool m_flowing = false;
     int m_cores = 0;
