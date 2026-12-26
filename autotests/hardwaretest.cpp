@@ -62,6 +62,40 @@ private Q_SLOTS:
         QCOMPARE(Hardware::graphicsShare(m_folder.filePath(u"devices/0000:01:00.0"_s)), 1); // (only xe counts so)
         QCOMPARE(Hardware::graphicsShare(QString()), 1);
     }
+    void numbersAsTheSensors()
+    {
+        const auto all = Hardware::graphics(m_folder.filePath(u"devices"_s));
+        QCOMPARE(Hardware::numbered(all, 3).size(), 3);
+        // (the copy was set aside after the sensors' service had started: its gpu1 is the other card)
+        const auto before = Hardware::numbered(all, 2);
+        QCOMPARE(before.size(), 2);
+        QVERIFY(!before[1].copy);
+        QVERIFY(before[1].folder.endsWith("0000:01:00.0"_L1));
+        QVERIFY(Hardware::numbered(all, 4).isEmpty());
+        QVERIFY(Hardware::numbered(all, 1).isEmpty());
+        QVERIFY(Hardware::numbered({}, 0).isEmpty());
+    }
+    void readsTheClock()
+    {
+        const QString xe = m_folder.filePath(u"devices/0000:00:02.0"_s);
+        QCOMPARE(Hardware::graphicsClock(xe).fastest, 0);
+        QVERIFY(QDir(xe).mkpath(u"tile0/gt0/freq0"_s));
+        write(u"devices/0000:00:02.0/tile0/gt0/freq0/act_freq"_s, "650\n");
+        write(u"devices/0000:00:02.0/tile0/gt0/freq0/rp0_freq"_s, "1500\n");
+        QCOMPARE(Hardware::graphicsClock(xe).now, 650);
+        QCOMPARE(Hardware::graphicsClock(xe).fastest, 1500);
+        // (asleep at that moment)
+        write(u"devices/0000:00:02.0/tile0/gt0/freq0/act_freq"_s, "0\n");
+        write(u"devices/0000:00:02.0/tile0/gt0/freq0/cur_freq"_s, "1200\n");
+        QCOMPARE(Hardware::graphicsClock(xe).now, 1200);
+        const QString i915 = m_folder.filePath(u"devices/0000:00:1f.3"_s);
+        QVERIFY(QDir(i915).mkpath(u"drm/card1"_s));
+        write(u"devices/0000:00:1f.3/drm/card1/gt_act_freq_mhz"_s, "300\n");
+        write(u"devices/0000:00:1f.3/drm/card1/gt_RP0_freq_mhz"_s, "1300\n");
+        QCOMPARE(Hardware::graphicsClock(i915).now, 300);
+        QCOMPARE(Hardware::graphicsClock(i915).fastest, 1300);
+        QCOMPARE(Hardware::graphicsClock(QString()).fastest, 0);
+    }
 };
 
 QTEST_GUILESS_MAIN(HardwareTest)

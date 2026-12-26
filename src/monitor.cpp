@@ -227,6 +227,12 @@ void Monitor::setWindow(QWindow *window)
         m_window->installEventFilter(this);
     }
     Q_EMIT windowChanged();
+    Q_EMIT pixelsChanged();
+}
+
+double Monitor::pixels() const
+{
+    return m_window ? m_window->devicePixelRatio() : 1;
 }
 
 bool Monitor::eventFilter(QObject *watched, QEvent *event)
@@ -234,6 +240,8 @@ bool Monitor::eventFilter(QObject *watched, QEvent *event)
     if (watched == m_window && event->type() == QEvent::Expose) {
         // (the window sees the event only after this)
         QTimer::singleShot(0, this, &Monitor::restUnseen);
+    } else if (watched == m_window && event->type() == QEvent::DevicePixelRatioChange) {
+        QTimer::singleShot(0, this, &Monitor::pixelsChanged);
     }
     return QObject::eventFilter(watched, event);
 }
@@ -261,23 +269,27 @@ void Monitor::setResting(bool resting)
         return;
     }
     if (m_uptime.elapsed() - m_restingSince > 6000) {
-        // The last minute was not looked at: it starts again, as when the window was opened.
-        m_updates = 0;
-        for (Process &p : m_processes) {
-            p.ticks = -1;
-            p.cpu = p.memory = History();
-        }
-        for (App &app : m_apps) {
-            app.cpu = app.memory = History();
-            app.heavyFor = app.lightFor = 0;
-        }
-        m_gaps = {};
-        m_rest = {};
+        startAgain();
     }
     // (the next look is at the source's next reading: the one it still holds is from before)
     m_news = false;
     m_source.setEnabled(true);
     m_refresh.start(3000 * History::Interval);
+}
+
+void Monitor::startAgain()
+{
+    m_updates = 0;
+    for (Process &p : m_processes) {
+        p.ticks = -1;
+        p.cpu = p.memory = History();
+    }
+    for (App &app : m_apps) {
+        app.cpu = app.memory = History();
+        app.heavyFor = app.lightFor = 0;
+    }
+    m_gaps = {};
+    m_rest = {};
 }
 
 double Monitor::least(int figure)
@@ -308,6 +320,11 @@ bool Monitor::columnKnown(int figure) const
 
 void Monitor::refresh()
 {
+    // (this program's clocks stand still with the computer: what comes before a suspension is not of the last minute)
+    if (const double suspended = Proc::suspended(); suspended - m_suspended > 1) {
+        m_suspended = suspended;
+        startAgain();
+    }
     // (the shares of the processor are over the time between two readings of the source, not between two looks)
     double elapsed = 0;
     if (m_news || m_updates == 0) {

@@ -26,6 +26,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <limits>
 #include <optional>
 
 using namespace Qt::StringLiterals;
@@ -230,13 +231,26 @@ Machine::Machine(QObject *parent)
     m_letGo.setSingleShot(true);
     m_letGo.setInterval(std::chrono::minutes(5));
     connect(&m_letGo, &QTimer::timeout, this, &Machine::letGo);
+    m_call.setSingleShot(true);
+    m_call.setTimerType(Qt::PreciseTimer);
+    connect(&m_call, &QTimer::timeout, this, &Machine::called);
     m_askAgain.setSingleShot(true);
     connect(&m_askAgain, &QTimer::timeout, this, [this] {
         if (!value(u"cpu/all/usage"_s)) {
             askAgain();
         }
     });
-    auto *watcher = new QDBusServiceWatcher(u"org.kde.ksystemstats1"_s, QDBusConnection::sessionBus(), QDBusServiceWatcher::WatchForOwnerChange, this);
+    m_lookSoon.setSingleShot(true);
+    m_lookSoon.setInterval(700); // (a device has several sensors)
+    connect(&m_lookSoon, &QTimer::timeout, this, [this] {
+        wantUsual();
+        look();
+    });
+    const QString service = u"org.kde.ksystemstats1"_s;
+    const QString path = u"/org/kde/ksystemstats1"_s;
+    QDBusConnection::sessionBus().connect(service, path, service, u"sensorAdded"_s, &m_lookSoon, SLOT(start()));
+    QDBusConnection::sessionBus().connect(service, path, service, u"sensorRemoved"_s, this, SLOT(sensorGone(QString)));
+    auto *watcher = new QDBusServiceWatcher(service, QDBusConnection::sessionBus(), QDBusServiceWatcher::WatchForOwnerChange, this);
     connect(watcher, &QDBusServiceWatcher::serviceOwnerChanged, this, [this](const QString &, const QString &before, const QString &) {
         if (!before.isEmpty() || m_metrics.empty()) {
             m_metrics.clear(); // (what it said last is not how things are)
@@ -299,6 +313,15 @@ void Machine::want(const QString &id, bool onlyDetailed)
     metric->onlyDetailed = onlyDetailed;
     metric->enable(!m_resting && (!onlyDetailed || m_detailed));
     m_metrics.emplace(id, std::move(metric));
+}
+
+// A Sensor does not tell that its own is gone, and goes on with the last value it had: also when the device is back, which
+// has to be asked for again.
+void Machine::sensorGone(const QString &id)
+{
+    if (m_metrics.erase(id) > 0) {
+        m_lookSoon.start();
+    }
 }
 
 // Which disks, network devices and graphics cards there are.
@@ -394,7 +417,7 @@ void Machine::findCards(const QSet<QString> &all, QStringList devices)
 {
     std::sort(devices.begin(), devices.end());
     // (what is set aside for a virtual machine is not another card)
-    const auto graphics = Hardware::graphics();
+    const auto graphics = Hardware::numbered(Hardware::graphics(), devices.size());
     const auto known = [&graphics](const QString &device) {
         return graphics.value(device.mid(7).toInt()); // (of "gpu/gpu1")
     };
@@ -402,7 +425,13 @@ void Machine::findCards(const QSet<QString> &all, QStringList devices)
         return known(device).copy;
     });
     m_gpu = devices.value(0);
-    card(u"gpu"_s)->device = m_gpu;
+    Card *first = card(u"gpu"_s);
+    first->device = m_gpu;
+    if (m_gpu.isEmpty()) {
+        // (without a device it is not measured any more, and would stay as it is)
+        first->ready = false;
+        first->history = History(length());
+    }
     m_cards.removeIf([&devices](const Card &c) {
         return c.id.startsWith("gpu:"_L1) && !devices.mid(1).contains(c.device);
     });
@@ -427,6 +456,7 @@ void Machine::findCards(const QSet<QString> &all, QStringList devices)
     for (Card &c : m_cards) {
         c.folder = c.device.isEmpty() ? QString() : known(c.device).folder;
         c.share = Hardware::graphicsShare(c.folder);
+        c.fastest = Hardware::graphicsClock(c.folder).fastest;
     }
     if (!card(m_chosen)) {
         setChosen(u"cpu"_s);
@@ -506,6 +536,11 @@ void Machine::setResting(bool resting)
     Q_EMIT updated();
 }
 
+void Machine::callIn(int ms)
+{
+    m_call.start(ms);
+}
+
 void Machine::letGo()
 {
     m_resting = true;
@@ -581,13 +616,18 @@ std::optional<double> Machine::busy(const Card &graphics, Over over) const
     return told ? std::optional(std::clamp(*told * graphics.share, 0.0, 100.0)) : std::nullopt;
 }
 
+std::optional<double> Machine::speed(const Card &graphics) const
+{
+    // (the kernel's counter also grows when others open its counters, and Plasma's helper takes it all for speed: many
+    // times the fastest there is. It says 0 too, whenever the card was asleep at that moment.)
+    if (const double now = graphics.fastest > 0 ? Hardware::graphicsClock(graphics.folder).now : 0; now > 0) {
+        return now;
+    }
+    return value(graphics.device + u"/coreFrequency"_s);
+}
+
 void Machine::tick(int processCount)
 {
-    for (Card &c : m_cards) {
-        if (!c.folder.isEmpty()) {
-            c.share = Hardware::graphicsShare(c.folder);
-        }
-    }
     m_processes = processCount;
     ++m_ticks;
     for (const auto &item : m_metrics) {
@@ -616,6 +656,17 @@ void Machine::tick(int processCount)
 
 void Machine::draw()
 {
+    // (this goes on also when nobody looks, and a virtual machine may be started meanwhile)
+    for (Card &c : m_cards) {
+        if (!c.folder.isEmpty()) {
+            c.share = Hardware::graphicsShare(c.folder);
+        }
+    }
+    // (what comes before a suspension is not of the last minute)
+    if (const double suspended = Proc::suspended(); suspended - m_suspended > 1) {
+        m_suspended = suspended;
+        m_startAgain = true;
+    }
     for (const auto &item : m_metrics) {
         item.second->settle(Over::Graph);
     }
@@ -647,12 +698,13 @@ Machine::Card *Machine::card(const QString &id)
     return it == m_cards.end() ? nullptr : &*it;
 }
 
-void Machine::updateCards()
+void Machine::updateStorage()
 {
-    if (m_startAgain) {
-        m_startAgain = false;
-        startAgain();
+    constexpr int EveryMs = 5000; // (it changes slowly, and every disk is asked)
+    if (m_storageRead.isValid() && m_storageRead.elapsed() < EveryMs) {
+        return;
     }
+    m_storageRead.start();
     m_storage = {};
     QFile mounts(u"/proc/self/mountinfo"_s);
     QStringList points = mounts.open(QIODevice::ReadOnly) ? Proc::mountPoints(mounts.readAll()) : QStringList();
@@ -665,6 +717,15 @@ void Machine::updateCards()
         m_storage.used += double(info.bytesTotal() - info.bytesFree());
         m_storage.free += double(info.bytesAvailable());
     }
+}
+
+void Machine::updateCards()
+{
+    if (m_startAgain) {
+        m_startAgain = false;
+        startAgain();
+    }
+    updateStorage();
     for (Thread &thread : m_cpuThreads) {
         const auto figure = m_detailed && fresh(thread.sensor) ? value(thread.sensor) : std::nullopt;
         thread.ready = figure.has_value();
@@ -828,7 +889,10 @@ QVariantList Machine::facts(const QString &id) const
         const auto of = std::find_if(m_cards.cbegin(), m_cards.cend(), [&id](const Card &c) {
             return c.id == id;
         });
-        const QString device = of == m_cards.cend() ? QString() : of->device;
+        if (of == m_cards.cend()) {
+            return list;
+        }
+        const QString device = of->device;
         if (const auto used = value(device + u"/usedVram"_s)) {
             const double total = value(device + u"/totalVram"_s).value_or(0);
             list.append(fact("Video memory", "Memoria video", total > 0 ? t("%1 of %2", "%1 di %2").arg(size(*used), size(total)) : size(*used)));
@@ -836,7 +900,7 @@ QVariantList Machine::facts(const QString &id) const
         if (const auto degrees = warm(device + u"/temperature"_s)) {
             list.append(fact("Temperature", "Temperatura", Format::number(*degrees, 0) + u" °C"_s));
         }
-        if (const auto speed = value(device + u"/coreFrequency"_s); speed && *speed > 0) {
+        if (const auto speed = this->speed(*of); speed && *speed > 0) {
             list.append(fact("Speed", "Frequenza", Format::number(*speed, 0) + u" MHz"_s));
         }
     }
@@ -862,21 +926,65 @@ QVariantList Machine::cards() const
     return list;
 }
 
+// the value at the upper edge of its graph: of the rates in two lines, by the higher of the two
+double Machine::topOf(const Card &one) const
+{
+    if ((one.id != "disk"_L1 && one.id != "network"_L1) || !one.separate) {
+        return one.top;
+    }
+    double highest = 0;
+    for (const auto &part : one.parts) {
+        const auto &values = part.history.values();
+        highest = values.isEmpty() ? highest : std::max(highest, *std::max_element(values.cbegin(), values.cend()));
+    }
+    return rateTop(highest);
+}
+
+double Machine::span() const
+{
+    const auto of = [this](const History &history) {
+        const auto &values = history.values();
+        if (values.size() < length()) {
+            return std::numeric_limits<double>::infinity();
+        }
+        const auto [least, most] = std::minmax_element(values.cbegin(), values.cend());
+        return *most - *least;
+    };
+    double widest = 0;
+    double top = 100;
+    if (m_byCore && m_chosen == "cpu"_L1) {
+        for (const Thread &thread : m_cpuThreads) {
+            widest = std::max(widest, of(thread.history));
+        }
+    } else {
+        for (const Card &c : m_cards) {
+            if (c.id != m_chosen) {
+                continue;
+            }
+            top = topOf(c);
+            if (c.parts.isEmpty() || !c.separate) {
+                widest = of(c.history);
+            } else {
+                for (const auto &part : c.parts) {
+                    widest = std::max(widest, of(part.history));
+                }
+            }
+        }
+    }
+    return top > 0 ? std::min(1.0, widest / top) : 1;
+}
+
 QVariantMap Machine::current() const
 {
     for (const Card &c : m_cards) {
         if (c.id == m_chosen) {
             const bool rates = c.id == "disk"_L1 || c.id == "network"_L1;
             QVariantList lines;
-            double top = c.top;
+            const double top = topOf(c);
             if (!c.parts.isEmpty() && (!rates || c.separate)) {
-                double highest = 0;
                 for (const auto &part : c.parts) {
-                    const auto &values = part.history.values();
-                    highest = values.isEmpty() ? highest : std::max(highest, *std::max_element(values.cbegin(), values.cend()));
-                    lines.append(QVariantMap{{u"name"_s, part.name}, {u"now"_s, part.now}, {u"values"_s, QVariant::fromValue(values)}});
+                    lines.append(QVariantMap{{u"name"_s, part.name}, {u"now"_s, part.now}, {u"values"_s, QVariant::fromValue(part.history.values())}});
                 }
-                top = rates ? rateTop(highest) : top;
             }
             QStringList scale; // (what the graph's level lines are worth, from the top)
             for (int quarter = 4; quarter > 0; --quarter) {

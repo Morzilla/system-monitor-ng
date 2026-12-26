@@ -35,8 +35,20 @@ struct Graphics {
 /** in the order the sensors number them: the first is gpu0 */
 QList<Graphics> graphics(const QString &devices = QStringLiteral("/sys/bus/pci/devices"));
 /**
+ * The ones that the service with the sensors has a number for, when it has so many. It looks only once, at its start:
+ * copies set aside since then are not among them, and would shift the others. Empty if it cannot be told.
+ */
+QList<Graphics> numbered(QList<Graphics> all, qsizetype many);
+/**
  * What the sensor's percentage is to be multiplied by. Intel's xe driver counts as the whole only the computer's own
  * share of the time: with one copy set aside, in use or not, half of it, and a card half busy is said to be at 100%.
  */
 double graphicsShare(const QString &folder);
+/** the clock of one of Intel's cards in MHz, now (or as last asked for, if it sleeps) and at its fastest; 0 where the
+ * kernel does not say */
+struct Clock {
+    double now = 0;
+    double fastest = 0;
+};
+Clock graphicsClock(const QString &folder);
 }

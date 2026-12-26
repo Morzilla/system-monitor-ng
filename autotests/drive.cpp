@@ -4,7 +4,7 @@
 */
 // sysmondrive OUTDIR WxH ACTION…: the program's window, driven with real mouse and key events. Only for a hidden
 // compositor: see hidden.sh.
-//   rclick:TEXT (the first of that name, in the list)  click:TEXT  dclick:TEXT  hover:TEXT  wheel:TEXT (down to the end of what is there)  away  key:NAME  type:TEXT  wait:MS  size:WxH  part:ID (of the performance page)  shot:NAME  save:FILE.csv|png  texts  check (texts that lie on each other or come out of their card)  boxes  rows[:MOST]  sh:COMMAND  load:MS (own CPU)  minimize  restore
+//   rclick:TEXT (the first of that name, in the list)  click:TEXT  dclick:TEXT  hover:TEXT  wheel:TEXT (down to the end of what is there)  away  key:NAME  type:TEXT  wait:MS  size:WxH  part:ID (of the performance page)  shot:NAME  save:FILE.csv|png  texts  check (texts that lie on each other or come out of their card)  boxes  rows[:MOST]  sh:COMMAND  load:MS (own CPU)  flow:MS (how the large graph moves)  minute (how many values the graphs have)  minimize  restore
 #include "admin.h"
 #include "monitor.h"
 #include "procinfo.h"
@@ -12,6 +12,7 @@
 #include <KLocalizedQmlContext>
 
 #include <QApplication>
+#include <QEventLoop>
 #include <QProcess>
 #include <QQmlApplicationEngine>
 #include <QtPlugin>
@@ -19,10 +20,12 @@
 #include <QQuickWindow>
 #include <QTest>
 #include <QTextStream>
+#include <QTimer>
 
 #include <private/qquickitem_p.h>
 #include <qpa/qwindowsysteminterface.h>
 
+#include <cmath>
 #include <ctime>
 
 using namespace Qt::StringLiterals;
@@ -162,6 +165,42 @@ void boxes(QQuickItem *item, QTextStream &out)
     }
 }
 
+// (QTest::qWait looks a hundred times a second whether it is over)
+void rest(int ms)
+{
+    QEventLoop loop;
+    QTimer::singleShot(ms, Qt::PreciseTimer, &loop, &QEventLoop::quit);
+    loop.exec();
+}
+
+// How the large graph moves: the pictures of the window, the steps in them, and the ones that are not a whole pixel or
+// change the place of a line among the pixels.
+void flow(QQuickWindow *window, double pixels, int ms, QTextStream &out)
+{
+    auto *graph = window->findChild<QQuickItem *>(u"wholeGraph"_s);
+    int frames = 0;
+    int steps = 0;
+    int jumps = 0;
+    int uneven = 0;
+    double before = -1;
+    const auto counted = QObject::connect(window, &QQuickWindow::afterAnimating, window, [&] {
+        ++frames;
+        const double step = graph->property("step").toDouble();
+        const double at = (step * graph->property("came").toInt() - graph->property("shift").toDouble()) * pixels;
+        const double moved = at - before;
+        uneven += std::abs(at - std::round(at)) > 0.01 ? 1 : 0;
+        if (before >= 0 && std::abs(moved) > 0.01) {
+            ++steps;
+            jumps += moved < 0 || moved > graph->property("stride").toDouble() * pixels * 1.5 ? 1 : 0;
+        }
+        before = at;
+    });
+    rest(ms);
+    QObject::disconnect(counted);
+    out << "flow: " << frames * 1000.0 / ms << " pictures a second, " << steps * 1000.0 / ms << " steps of " << graph->property("stride").toDouble() * pixels << " pixels (" << graph->property("step").toDouble() * pixels
+        << " for each value, " << pixels << " for each of the window's), " << jumps << " longer or backwards, " << uneven << " not whole\n";
+}
+
 double cpuMs()
 {
     timespec time{};
@@ -260,7 +299,7 @@ int main(int argc, char **argv)
             }
             QTest::qWait(300);
         } else if (action == "wait"_L1) {
-            QTest::qWait(value.toInt());
+            rest(value.toInt());
         } else if (action == "shot"_L1) {
             QTest::qWait(200);
             window->grabWindow().save(arguments[1] + u'/' + value + u".png"_s);
@@ -301,9 +340,18 @@ int main(int argc, char **argv)
             process.start(u"sh"_s, {u"-c"_s, value});
             process.waitForFinished(8000);
             out << "$ " << process.readAll().trimmed() << '\n';
+        } else if (action == "minute"_L1) {
+            const auto *machine = monitor->machine();
+            const auto size = [](const QVariant &values) {
+                return values.value<QList<double>>().size();
+            };
+            out << "minute: " << size(machine->current().value(u"values"_s)) << " values of " << machine->length() << " in the large graph, span " << machine->span() << "; " << size(monitor->details().value(u"cpuValues"_s))
+                << " in the panel's\n";
+        } else if (action == "flow"_L1) {
+            flow(window, monitor->pixels(), value.toInt(), out);
         } else if (action == "load"_L1) {
             const double before = cpuMs();
-            QTest::qWait(value.toInt());
+            rest(value.toInt());
             const double used = cpuMs() - before;
             out << "own CPU: " << used << " ms in " << value << " ms = " << used / value.toDouble() * 100 << "% of one core\n";
         }

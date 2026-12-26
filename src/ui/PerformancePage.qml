@@ -41,24 +41,43 @@ Item {
     signal allProcesses
     signal save(url file)
 
-    // The graphs flowing: one clock for all of them, stopped where nobody looks or animations are off. Thirty steps a
-    // second and not the screen's sixty: a graph moves some fifteen pixels in that time, and each step is a new picture.
+    // The graphs flowing: one clock for all of them, stopped where nobody looks or animations are off. Each step is a new
+    // picture of the whole window, and of the blur behind it: there is one only when the graph has a whole pixel to go,
+    // and no more than some twenty a second. Those of the cards go less than a pixel for each value: they do not flow.
     readonly property bool flowing: page.machine.flowing && Kirigami.Units.longDuration > 0
+    property real stride: 1
     property real slide: 0
+    property int came: 0
     property double newest: 0 // (when the last value came)
-    Timer {
-        id: slideClock
-        interval: 33
-        repeat: true
-        running: page.flowing && page.visible && page.slide > 0
-        onTriggered: page.slide = Math.max(0, 1 - (Date.now() - page.newest) / page.machine.pace)
+    function flow() {
+        const pace = page.machine.pace;
+        const pixels = page.monitor.pixels;
+        const slide = Math.max(0, 1 - (Date.now() - page.newest) / pace);
+        const graph = page.byCore ? cells.itemAt(0)?.graph : whole; // (the cores' are all of one size)
+        const run = (graph?.step ?? 0) * pixels; // (for each value)
+        page.stride = Math.max(1, Math.round(pixels), Math.ceil(run / (pace / 50))) / pixels;
+        page.slide = slide;
+        // (a line that is flat all along looks the same when it moves)
+        if (run <= 0 || page.machine.span * graph.height * pixels < 0.5) {
+            return;
+        }
+        const steps = run / pixels / page.stride;
+        const at = (page.came - slide) * steps;
+        const next = (Math.floor(at + 0.5) + 0.5 - at) / steps * pace;
+        if (next < slide * pace) {
+            page.machine.callIn(Math.ceil(next) + 1);
+        }
     }
     Connections {
         target: page.machine
         enabled: page.flowing && page.visible
         function onDrawn() {
             page.newest = Date.now();
-            page.slide = 1;
+            page.came += 1;
+            page.flow();
+        }
+        function onCalled() {
+            page.flow();
         }
     }
     // the page as it is now, before the dialog: then, one chooses where
@@ -302,8 +321,6 @@ Item {
                                         lines: 0
                                         thickness: 1.6
                                         length: page.machine.length
-                                        flowing: page.flowing
-                                        slide: page.slide
                                         values: card.data_.values ?? []
                                         peak: card.data_.top ?? 100
                                         color: card.data_.color ?? "gray"
@@ -427,9 +444,11 @@ Item {
                             uniformCellWidths: true
                             uniformCellHeights: true
                             Repeater {
+                                id: cells
                                 model: coreGrid.count
                                 Rectangle {
                                     id: coreCell
+                                    readonly property MinuteGraph graph: threadGraphs.count > 0 ? threadGraphs.itemAt(0) : null
                                     required property int index
                                     readonly property var data_: page.cores[index] ?? {}
                                     readonly property var threads: data_.threads ?? []
@@ -448,6 +467,7 @@ Item {
                                     Accessible.role: Accessible.Graphic
                                     Accessible.name: (data_.name ?? "") + (thread > 0 ? ", thread " + thread : "") + " " + threads.map(thread => thread.now).join(", ")
                                     Repeater {
+                                        id: threadGraphs
                                         // (the second one last, over the first)
                                         model: coreCell.threads.length
                                         MinuteGraph {
@@ -462,6 +482,8 @@ Item {
                                             length: page.machine.length
                                             flowing: page.flowing
                                             slide: page.slide
+                                            stride: page.stride
+                                            came: page.came
                                             values: coreCell.threads[index]?.values ?? []
                                             color: index > 0 || coreCell.thread > 1 ? page.secondThread : coreCell.data_.saving ? page.savingCore : page.part.color ?? "gray"
                                             filled: index === 0
@@ -482,6 +504,7 @@ Item {
                     }
                     MinuteGraph {
                         id: whole
+                        objectName: "wholeGraph"
                         visible: !page.byCore
                         Layout.fillWidth: true
                         Layout.fillHeight: true
@@ -494,6 +517,8 @@ Item {
                         length: page.machine.length
                         flowing: page.flowing
                         slide: page.slide
+                        stride: page.stride
+                        came: page.came
                         line: page.look.line
                         values: (page.lines.length > 0 ? page.lines[0].values : page.part.values) ?? []
                         peak: page.part.top ?? 100
@@ -509,6 +534,8 @@ Item {
                             length: page.machine.length
                             flowing: page.flowing
                             slide: page.slide
+                            stride: page.stride
+                            came: page.came
                             values: page.lines[1]?.values ?? []
                             under: page.part.id === "memory" ? page.lines[0]?.values ?? [] : []
                             peak: whole.peak

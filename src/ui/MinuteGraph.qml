@@ -33,7 +33,13 @@ Item {
     // moved then, the lines are not made again; the oldest value stands outside at the left, for the gap there.
     property bool flowing: false
     property real slide: 0
+    // It moves by as much as this at a time, a whole pixel of the screen or a few: less than one cannot be seen, and
+    // costs a new picture of the whole window, with the compositor's blur behind it. Counted from the first value that
+    // came, so that a line keeps its shades as it goes from one value to the next.
+    property real stride: 1
+    property int came: 0
     readonly property real step: width / Math.max(1, length - (flowing ? 2 : 1))
+    readonly property real shift: flowing ? step * came - Math.round(step * (came - slide) / stride) * stride : 0
 
     readonly property var points: place(values)
     readonly property var ground: under.length > 0 ? place(under.slice(-values.length)) : []
@@ -94,7 +100,7 @@ Item {
         Shape {
             width: parent.width
             height: parent.height
-            x: graph.flowing ? graph.slide * graph.step : 0
+            x: graph.shift
             visible: graph.points.length > 1
             preferredRendererType: Shape.CurveRenderer
             ShapePath {

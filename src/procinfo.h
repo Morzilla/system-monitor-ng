@@ -72,4 +72,6 @@ double uptime();
 /** the same in ticks, as the start times are */
 qint64 ticksNow();
 double ticksPerSecond();
+/** seconds the computer has been suspended, in all: the other clocks stand still meanwhile */
+double suspended();
 }

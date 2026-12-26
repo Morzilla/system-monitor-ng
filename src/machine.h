@@ -11,6 +11,7 @@
 #include "procinfo.h"
 #include "software.h"
 
+#include <QElapsedTimer>
 #include <QList>
 #include <QObject>
 #include <QTimer>
@@ -57,6 +58,9 @@ class Machine : public QObject
     Q_PROPERTY(int pace READ pace WRITE setPace NOTIFY updated)
     /** the graphs flow without a pause between two values: at the fastest pace only */
     Q_PROPERTY(bool flowing READ flowing WRITE setFlowing NOTIFY updated)
+    /** how far apart the values of the graphs in sight are, as a part of their height: what is flat all along looks the
+        same when it moves. 1 until there is a whole minute of them */
+    Q_PROPERTY(double span READ span NOTIFY updated)
     /** how many values a graph has in a minute */
     Q_PROPERTY(int length READ length NOTIFY updated)
     /** what the computer is called, or empty */
@@ -97,10 +101,14 @@ public:
     void setPace(int pace);
     bool flowing() const;
     void setFlowing(bool flowing);
+    double span() const;
     int length() const;
     QString name() const;
     QVariantMap system() const;
     QVariantList about() const;
+
+    /** called() after so many milliseconds. (A Timer of QML's has the window painted again each time it is started.) */
+    Q_INVOKABLE void callIn(int ms);
 
     /** nobody is looking: the graphs go on for a while, unseen, and then the sensors are let go */
     void setResting(bool resting);
@@ -121,6 +129,7 @@ Q_SIGNALS:
     void aboutChanged();
     /** the graphs have a new value each */
     void drawn();
+    void called();
 
 private:
     struct Metric;
@@ -147,6 +156,7 @@ private:
         QString device{}; // of a graphics card: "gpu/gpu0"
         QString folder{}; // and the same in /sys
         double share = 1; // see Hardware::graphicsShare
+        double fastest = 0; // MHz, or 0 when it is not known
     };
 
     struct Thread {
@@ -163,6 +173,7 @@ private:
         QList<int> threads{}; // in m_cpuThreads
     };
 
+    Q_SLOT void sensorGone(const QString &id); // (by its name, from the bus)
     void look();
     void sensorsFound(const QStringList &ids);
     /** the sensors there always are */
@@ -182,6 +193,10 @@ private:
     Card *card(const QString &id);
     void letGo();
     std::optional<double> busy(const Card &graphics, Over over) const;
+    /** in MHz: from the kernel where it says it, or else from the sensor */
+    std::optional<double> speed(const Card &graphics) const;
+    double topOf(const Card &one) const;
+    void updateStorage();
     void draw();
     void updateCards();
     void startAgain();
@@ -214,10 +229,13 @@ private:
         double used = 0;
         double free = 0;
     } m_storage;
+    QElapsedTimer m_storageRead;
     QList<Core> m_known; // the cores the graphs are of
     QTimer m_draw;
     QTimer m_askAgain;
+    QTimer m_lookSoon;
     QTimer m_letGo;
+    QTimer m_call;
     int m_pace = 500;
     bool m_flowing = false;
     int m_cores = 0;
@@ -228,4 +246,5 @@ private:
     bool m_detailed = false;
     bool m_resting = false;
     bool m_startAgain = false; // the last minute has a hole in it
+    double m_suspended = Proc::suspended();
 };
