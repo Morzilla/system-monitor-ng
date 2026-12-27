@@ -66,8 +66,16 @@ Kirigami.AbstractApplicationWindow {
         QQC2.ToolTip.text: tip
         QQC2.ToolTip.visible: (root.narrow || alwaysTip) && hovered && tip !== ""
         background: Rectangle {
-            radius: 12
-            color: button.current ? look.chosen : button.hovered ? look.control : "transparent"
+            // (a pill in the accent's two colours where Breeze NG paints the side bar, as in its other side bars)
+            radius: sideCard.styled ? height / 2 : 12
+            color: button.current ? (sideCard.styled ? "transparent" : look.chosen) : button.hovered ? look.control : "transparent"
+            gradient: button.current && sideCard.styled ? chosenGradient : null
+            Gradient {
+                id: chosenGradient
+                orientation: Gradient.Horizontal
+                GradientStop { position: 0; color: sideCard.chosen }
+                GradientStop { position: 1; color: sideCard.chosenEnd }
+            }
             border.width: button.visualFocus ? 2 : 0
             border.color: look.ring
         }
@@ -80,7 +88,7 @@ Kirigami.AbstractApplicationWindow {
                 height: 16
                 source: button.iconName
                 isMask: true
-                color: button.current ? look.chosenText : look.text
+                color: button.current ? (sideCard.styled ? sideCard.chosenText : look.chosenText) : look.text
             }
             Rectangle {
                 visible: button.count > 0
@@ -96,7 +104,7 @@ Kirigami.AbstractApplicationWindow {
                 anchors { left: pageIcon.right; leftMargin: 11; right: parent.right; rightMargin: 8; verticalCenter: parent.verticalCenter }
                 text: button.text
                 elide: Text.ElideRight
-                color: button.current ? look.chosenText : look.text
+                color: button.current ? (sideCard.styled ? sideCard.chosenText : look.chosenText) : look.text
                 font.weight: button.current ? Font.DemiBold : Font.Normal
             }
         }
