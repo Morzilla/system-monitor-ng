@@ -456,8 +456,8 @@ Item {
                                     readonly property bool roomy: height >= coreName.height * 4.4 // (for the scale)
                                     readonly property string label: {
                                         const name = data_.name ?? "";
-                                        const short = name.replace("Core ", "");
-                                        return width < 150 * page.look.grow ? (thread > 0 ? short + " · " + thread : short) : thread > 0 ? name + ", thread " + thread : name;
+                                        const brief = name.replace("Core ", "");
+                                        return width < 150 * page.look.grow ? (thread > 0 ? brief + " · " + thread : brief) : thread > 0 ? name + ", thread " + thread : name;
                                     }
                                     Layout.fillWidth: true
                                     Layout.fillHeight: true
