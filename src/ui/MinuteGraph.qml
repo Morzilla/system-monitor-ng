@@ -33,7 +33,13 @@ Item {
     // moved then, the lines are not made again; the oldest value stands outside at the left, for the gap there.
     property bool flowing: false
     property real slide: 0
+    // It moves by as much as this at a time, a whole pixel of the screen or a few: less than one cannot be seen, and
+    // costs a new picture of the whole window, with the compositor's blur behind it. Counted from the first value that
+    // came, so that a line keeps its shades as it goes from one value to the next.
+    property real stride: 1
+    property int came: 0
     readonly property real step: width / Math.max(1, length - (flowing ? 2 : 1))
+    readonly property real shift: flowing ? step * came - Math.round(step * (came - slide) / stride) * stride : 0
 
     readonly property var points: place(values)
     readonly property var ground: under.length > 0 ? place(under.slice(-values.length)) : []
@@ -56,9 +62,10 @@ Item {
             required property int index
             required property string modelData
             readonly property real apart: (graph.height - 1) / (graph.scale.length - 1)
+            readonly property real room: metrics.height * 1.4 // (the two ends stand inside the graph, nearer to the next)
             // (all of them, every second one or the two ends, by the height there is)
-            readonly property int every: apart >= metrics.height ? 1 : apart * 2 >= metrics.height ? 2 : graph.scale.length - 1
-            visible: index % every === 0
+            readonly property int every: apart >= room ? 1 : apart * 2 >= room ? 2 : graph.scale.length - 1
+            visible: index % every === 0 && (index === 0 || graph.height >= 2 * metrics.height)
             x: -7 - width
             y: Math.round(Math.max(0, Math.min(graph.height - height, apart * index - height / 2)))
             text: modelData
@@ -93,7 +100,7 @@ Item {
         Shape {
             width: parent.width
             height: parent.height
-            x: graph.flowing ? graph.slide * graph.step : 0
+            x: graph.shift
             visible: graph.points.length > 1
             preferredRendererType: Shape.CurveRenderer
             ShapePath {

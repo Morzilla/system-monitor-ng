@@ -44,7 +44,8 @@ Ctrl+2 change page.
 - **Disk** of an app is what it asked for, the total what the disks are doing; **Network** of an app includes the traffic
   inside the computer, the total does not.
 - **GPU** of an app is read from the kernel's DRM drivers (`src/gpuuse.cpp`), or from libksysguard with NVIDIA's.
-- While the window is minimised nothing is measured, and the last minute starts again after.
+- While the window is minimised the processes are not looked at, and their last minute starts again after. The graphs of
+  the Performance page go on for five minutes, then they stop too.
 - Which app has a window open comes from KWin, which tells it only to the installed desktop file.
 
 ## Building

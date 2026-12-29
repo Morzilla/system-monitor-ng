@@ -46,7 +46,8 @@ QQC2.Popup {
 
     parent: QQC2.Overlay.overlay
     anchors.centerIn: parent
-    width: Math.min(500, parent.width - 40)
+    width: Math.min(500 * look.grow, parent.width - 40)
+    height: Math.min(implicitHeight, parent.height - 24)
     padding: 20
     modal: true
     dim: true
@@ -104,13 +105,15 @@ QQC2.Popup {
         QQC2.ScrollView {
             id: scroll
             Layout.fillWidth: true
+            // (it gives way where the window is low)
+            Layout.fillHeight: true
             Layout.preferredHeight: Math.min(grid.implicitHeight, 300)
             contentWidth: availableWidth
             background: null
             GridLayout {
                 id: grid
                 width: scroll.availableWidth
-                columns: Math.max(2, Math.floor(width / 108))
+                columns: Math.max(2, Math.floor(width / (108 * dialog.look.grow)))
                 uniformCellWidths: true
                 columnSpacing: 8
                 rowSpacing: 8
@@ -121,7 +124,7 @@ QQC2.Popup {
                         required property int index
                         readonly property int state_: dialog.states[index] ?? 0
                         Layout.fillWidth: true
-                        implicitHeight: 44
+                        implicitHeight: Math.max(44, dialog.look.textLine + 16)
                         hoverEnabled: true
                         text: dialog.cores[index]?.name ?? ""
                         Accessible.role: Accessible.CheckBox

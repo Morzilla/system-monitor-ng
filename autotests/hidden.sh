@@ -6,7 +6,8 @@
 # (without services) and runtime folder. It sees the computer's real processes, so an ACTION must only ever close
 # what it started itself.
 #   SCHEME=file.colors  colours to use        LOOK=en_GB.UTF-8  language
-#   ICONS=theme         icon theme
+#   ICONS=theme         icon theme            FONT=15[,13]      size of the texts, and of the small ones
+#   SCALE=1.25          of the screen
 #   BEFORE='command &'  run inside first      NOSTATS=1  without the sensors' service
 DRIVE=$1; OUT=$2; shift; mkdir -p "$OUT"
 export XDG_RUNTIME_DIR=$(mktemp -d /tmp/sysmon.XXXXXX); chmod 700 "$XDG_RUNTIME_DIR"
@@ -32,6 +33,10 @@ if [ -n "$ICONS" ]; then
     grep -q '^\[Icons\]' "$HOME/.config/kdeglobals" || printf '\n[Icons]\n' >> "$HOME/.config/kdeglobals"
     sed -i "/^Theme=/d; s/^\[Icons\]$/[Icons]\nTheme=$ICONS/" "$HOME/.config/kdeglobals"
 fi
+if [ -n "$FONT" ]; then
+    for key in font menuFont toolBarFont; do kwriteconfig6 --file "$HOME/.config/kdeglobals" --group General --key $key "Noto Sans,${FONT%,*},-1,5,400,0,0,0,0,0,0,0,0,0,0,1"; done
+    kwriteconfig6 --file "$HOME/.config/kdeglobals" --group General --key smallestReadableFont "Noto Sans,${FONT#*,},-1,5,400,0,0,0,0,0,0,0,0,0,0,1"
+fi
 export XDG_CONFIG_HOME=$HOME/.config XDG_CACHE_HOME=$HOME/.cache XDG_DATA_HOME=$HOME/.local/share XDG_STATE_HOME=$HOME/.local/state
 # (this window's own app, under the name of the program that runs here)
 mkdir -p "$XDG_DATA_HOME/applications"
@@ -53,6 +58,6 @@ X
 } > "$XDG_RUNTIME_DIR/cmd"
 export CMDF=$XDG_RUNTIME_DIR/cmd
 timeout 110 dbus-run-session --config-file="$XDG_RUNTIME_DIR/bus.conf" -- \
-    kwin_wayland --virtual --no-lockscreen --no-global-shortcuts --width 1920 --height 1080 --socket sysmondrive --exit-with-session "/bin/bash $CMDF" 2>&1 \
+    kwin_wayland --virtual --no-lockscreen --no-global-shortcuts --width 1920 --height 1080 --scale "${SCALE:-1}" --socket sysmondrive --exit-with-session "/bin/bash $CMDF" 2>&1 \
     | grep -vE "^(kwin|kf\.|libEGL|MESA|QThreadStorage)"
 case $XDG_RUNTIME_DIR in /tmp/sysmon.??????) rm -rf "$XDG_RUNTIME_DIR";; esac

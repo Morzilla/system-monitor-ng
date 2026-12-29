@@ -11,6 +11,7 @@
 
 #include <algorithm>
 
+#include <ctime>
 #include <unistd.h>
 
 using namespace Qt::StringLiterals;
@@ -165,6 +166,15 @@ double Proc::ticksPerSecond()
 qint64 Proc::ticksNow()
 {
     return qint64(uptime() * ticksPerSecond());
+}
+
+double Proc::suspended()
+{
+    timespec all{};
+    timespec awake{};
+    clock_gettime(CLOCK_MONOTONIC, &awake);
+    clock_gettime(CLOCK_BOOTTIME, &all);
+    return double(all.tv_sec - awake.tv_sec) + double(all.tv_nsec - awake.tv_nsec) / 1e9;
 }
 
 namespace

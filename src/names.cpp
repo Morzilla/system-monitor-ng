@@ -123,11 +123,17 @@ void Names::readFiles()
         if (file.isEmpty()) {
             continue;
         }
-        programs.insert(file, KShell::splitArgs(service->exec()).constFirst());
+        const QStringList words = KShell::splitArgs(service->exec());
         // Many files may start one program (each page of the settings has one): the one named like it wins, then
         // the ones the menu shows.
         const QString name = service->desktopEntryName();
         const bool same = name.section(u'.', -1).compare(file, Qt::CaseInsensitive) == 0;
+        // ("git gui": not every git is that app, and closing the app is not to end them)
+        const QString first = words.value(1);
+        if (!same && !first.isEmpty() && !first.startsWith(u'-') && !first.startsWith(u'%') && !first.startsWith(u'@')) {
+            continue;
+        }
+        programs.insert(file, words.constFirst());
         const bool better = !m_byFile.contains(file) || (!service->noDisplay() && !shown.contains(file));
         if (same || better) {
             m_byFile.insert(file, name);

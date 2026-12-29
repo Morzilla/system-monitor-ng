@@ -75,6 +75,8 @@ class Monitor : public QObject
     Q_PROPERTY(QVariantMap coresAsked READ coresAsked NOTIFY coresAskedChanged)
     /** while it cannot be seen nothing is measured */
     Q_PROPERTY(QWindow *window READ window WRITE setWindow NOTIFY windowChanged)
+    /** of its screen, for each of the window's own: also a fraction (the screen itself tells only the next whole one) */
+    Q_PROPERTY(double pixels READ pixels NOTIFY pixelsChanged)
     Q_PROPERTY(QString message READ message NOTIFY messageChanged)
 
 public:
@@ -108,6 +110,7 @@ public:
     QString admin() const;
     QWindow *window() const;
     void setWindow(QWindow *window);
+    double pixels() const;
     QString message() const;
 
     Q_INVOKABLE void sortBy(int column);
@@ -154,6 +157,7 @@ Q_SIGNALS:
     void coresAskedChanged();
     void adminChanged();
     void windowChanged();
+    void pixelsChanged();
     void reveal(const QString &key);
 
 protected:
@@ -245,6 +249,8 @@ private:
     void updateRest();
     void updatePeople();
     void setResting(bool resting);
+    /** the last minute was not looked at: it starts again, as when the window was opened */
+    void startAgain();
     /** rests if nobody can see the window */
     void restUnseen();
     bool raise(const QList<ProcessControl::ThreadNice> &threads);
@@ -301,6 +307,7 @@ private:
     QPointer<QWindow> m_window;
     bool m_resting = false;
     qint64 m_restingSince = 0;
+    double m_suspended = Proc::suspended();
 
     QHash<qint64, Process> m_processes;
     QHash<QString, App> m_apps;

@@ -28,7 +28,7 @@ pkg_check_modules(UDEV REQUIRED IMPORTED_TARGET libudev)
 add_subdirectory(src)
 
 if(BUILD_TESTING)
-    find_package(Qt6 REQUIRED COMPONENTS GuiPrivate Test)
+    find_package(Qt6 REQUIRED COMPONENTS GuiPrivate QuickPrivate Test)
     enable_testing()
     add_subdirectory(autotests)
 endif()

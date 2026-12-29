@@ -22,6 +22,12 @@ using namespace Qt::StringLiterals;
 
 namespace
 {
+QByteArray line(const QString &path)
+{
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? file.readAll().trimmed() : QByteArray();
+}
+
 QHash<QString, QString> properties(const char *subsystem, const QString &name)
 {
     QHash<QString, QString> found;
@@ -144,4 +150,55 @@ Hardware::Name Hardware::network(const QString &interface)
     }
     const QString maker = found.value(u"ID_VENDOR_FROM_DATABASE"_s);
     return {.brief = shortNetwork(model), .full = maker.isEmpty() ? model : maker + u'\n' + model};
+}
+
+QList<Hardware::Graphics> Hardware::graphics(const QString &devices)
+{
+    QList<Graphics> found;
+    const auto entries = QDir(devices).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot);
+    for (const QFileInfo &entry : entries) {
+        const QString folder = entry.canonicalFilePath();
+        const QByteArray kind = line(folder + u"/class"_s);
+        const QByteArray maker = line(folder + u"/vendor"_s);
+        // (those the sensors know: a server's little display chip has no number)
+        if ((kind == "0x030000" || kind == "0x030200" || kind == "0x038000") && (maker == "0x8086" || maker == "0x1002" || maker == "0x10de")) {
+            found.append({.folder = folder, .copy = QFile::exists(folder + u"/physfn"_s)});
+        }
+    }
+    std::ranges::sort(found, {}, &Graphics::folder);
+    return found;
+}
+
+double Hardware::graphicsShare(const QString &folder)
+{
+    if (QFileInfo(folder + u"/driver"_s).canonicalFilePath().section(u'/', -1) != "xe"_L1) {
+        return 1;
+    }
+    return 1.0 / (1 + std::max(0, line(folder + u"/sriov_numvfs"_s).toInt()));
+}
+
+QList<Hardware::Graphics> Hardware::numbered(QList<Graphics> all, qsizetype many)
+{
+    if (all.size() != many) {
+        all.removeIf([](const Graphics &one) {
+            return one.copy;
+        });
+    }
+    return all.size() == many ? all : QList<Graphics>();
+}
+
+Hardware::Clock Hardware::graphicsClock(const QString &folder)
+{
+    const auto read = [](const QString &now, const QString &wanted, const QString &fastest) {
+        // (it sleeps between two pictures and says 0 then, at one look in two: what it runs at when it wakes)
+        const double at = line(now).toDouble();
+        return Clock{.now = at > 0 ? at : line(wanted).toDouble(), .fastest = line(fastest).toDouble()};
+    };
+    // the xe driver, and i915
+    if (const QString xe = folder + u"/tile0/gt0/freq0/"_s; !folder.isEmpty() && QFile::exists(xe)) {
+        return read(xe + u"act_freq"_s, xe + u"cur_freq"_s, xe + u"rp0_freq"_s);
+    }
+    const QStringList cards = folder.isEmpty() ? QStringList() : QDir(folder + u"/drm"_s).entryList({u"card*"_s}, QDir::Dirs);
+    const QString i915 = folder + u"/drm/"_s + cards.value(0);
+    return cards.isEmpty() ? Clock() : read(i915 + u"/gt_act_freq_mhz"_s, i915 + u"/gt_cur_freq_mhz"_s, i915 + u"/gt_RP0_freq_mhz"_s);
 }

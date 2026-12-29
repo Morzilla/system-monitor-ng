@@ -14,8 +14,8 @@ Kirigami.AbstractApplicationWindow {
     id: root
 
     title: (page === "processes" ? look.t("Processes", "Processi") : look.t("Performance", "Prestazioni")) + " — " + look.t("System Monitor NG", "Monitor di sistema NG")
-    width: Math.min(Screen.desktopAvailableWidth, 1360)
-    height: Math.min(Screen.desktopAvailableHeight, 840)
+    width: Math.min(Screen.desktopAvailableWidth, 1360 * look.grow)
+    height: Math.min(Screen.desktopAvailableHeight, 840 * look.grow)
     minimumWidth: 900
     minimumHeight: 560
     // (shown by the program, once it is where it was)
@@ -23,7 +23,7 @@ Kirigami.AbstractApplicationWindow {
 
     property string page: "processes"
     // (the names of the pages make room for the list in a small window)
-    readonly property bool narrow: width < 1080
+    readonly property bool narrow: width < 1080 * look.grow
 
     Look { id: look }
     Monitor {
@@ -53,7 +53,7 @@ Kirigami.AbstractApplicationWindow {
         property string iconName
         property bool current: root.page === name
         Layout.fillWidth: true
-        implicitHeight: 38
+        implicitHeight: Math.max(38, look.textLine + 12)
         hoverEnabled: true
         focusPolicy: Qt.StrongFocus
         property string tip: text
@@ -66,8 +66,16 @@ Kirigami.AbstractApplicationWindow {
         QQC2.ToolTip.text: tip
         QQC2.ToolTip.visible: (root.narrow || alwaysTip) && hovered && tip !== ""
         background: Rectangle {
-            radius: 12
-            color: button.current ? look.chosen : button.hovered ? look.control : "transparent"
+            // (a pill in the accent's two colours where Breeze NG paints the side bar, as in its other side bars)
+            radius: sideCard.styled ? height / 2 : 12
+            color: button.current ? (sideCard.styled ? "transparent" : look.chosen) : button.hovered ? look.control : "transparent"
+            gradient: button.current && sideCard.styled ? chosenGradient : null
+            Gradient {
+                id: chosenGradient
+                orientation: Gradient.Horizontal
+                GradientStop { position: 0; color: sideCard.chosen }
+                GradientStop { position: 1; color: sideCard.chosenEnd }
+            }
             border.width: button.visualFocus ? 2 : 0
             border.color: look.ring
         }
@@ -80,7 +88,7 @@ Kirigami.AbstractApplicationWindow {
                 height: 16
                 source: button.iconName
                 isMask: true
-                color: button.current ? look.chosenText : look.text
+                color: button.current ? (sideCard.styled ? sideCard.chosenText : look.chosenText) : look.text
             }
             Rectangle {
                 visible: button.count > 0
@@ -96,7 +104,7 @@ Kirigami.AbstractApplicationWindow {
                 anchors { left: pageIcon.right; leftMargin: 11; right: parent.right; rightMargin: 8; verticalCenter: parent.verticalCenter }
                 text: button.text
                 elide: Text.ElideRight
-                color: button.current ? look.chosenText : look.text
+                color: button.current ? (sideCard.styled ? sideCard.chosenText : look.chosenText) : look.text
                 font.weight: button.current ? Font.DemiBold : Font.Normal
             }
         }
@@ -108,7 +116,7 @@ Kirigami.AbstractApplicationWindow {
 
         Rectangle {
             Layout.fillHeight: true
-            Layout.preferredWidth: (root.narrow ? 58 : 206) + sideCard.inside
+            Layout.preferredWidth: (root.narrow ? 58 : Math.round(206 * look.grow)) + sideCard.inside
             color: sideCard.styled ? "transparent" : look.dark ? Qt.rgba(1, 1, 1, 0.05) : Qt.rgba(1, 1, 1, 0.30)
             topRightRadius: 14
             SideCard {
@@ -154,7 +162,7 @@ Kirigami.AbstractApplicationWindow {
                         id: infoPopup
                         x: infoButton.width + 12
                         y: infoButton.height - height
-                        width: 272
+                        width: Math.min(272 * look.grow, root.width - 100)
                         height: Math.min(implicitHeight, root.height - 24)
                         margins: 12
                         topPadding: 6
