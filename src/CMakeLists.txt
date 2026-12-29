@@ -92,8 +92,8 @@ target_link_libraries(ng-system-monitor PRIVATE
     Qt6::QuickControls2
     Qt6::Widgets
 )
-# the window's place, kept by the compositor: Qt has it only in its private headers
-find_package(Qt6GuiPrivate 6.8 QUIET)
+# the window's place, kept by the compositor: Qt has it only in its private headers, from 6.11
+find_package(Qt6GuiPrivate 6.11 QUIET)
 target_compile_definitions(ng-system-monitor PRIVATE WITH_WINDOW_SESSION=$<BOOL:${Qt6GuiPrivate_FOUND}>)
 if(Qt6GuiPrivate_FOUND)
     target_link_libraries(ng-system-monitor PRIVATE Qt6::GuiPrivate)
