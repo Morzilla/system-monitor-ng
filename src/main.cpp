@@ -49,7 +49,8 @@ int main(int argc, char **argv)
     parser.process(app);
     about.processCommandLine(&parser);
 
-    if (qEnvironmentVariableIsEmpty("QT_QUICK_CONTROLS_STYLE")) {
+    // (the desktop, or the file QT_QUICK_CONTROLS_CONF names, as Breeze NG's Aurora does, may have chosen one already)
+    if (const QString chosen = QQuickStyle::name(); chosen.isEmpty() || (chosen == "Fusion"_L1 && qEnvironmentVariableIsEmpty("QT_QUICK_CONTROLS_STYLE"))) {
         QQuickStyle::setStyle(u"org.kde.desktop"_s);
     }
 
